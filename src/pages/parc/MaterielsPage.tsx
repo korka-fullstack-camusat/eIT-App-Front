@@ -11,14 +11,22 @@ const STATUT_COLORS: Record<string, string> = {
   MAINTENANCE: "bg-amber-100 text-amber-700",
   EN_PANNE:    "bg-orange-100 text-orange-700",
   REFORME:     "bg-red-100 text-red-700",
+  HORS_SERVICE: "bg-gray-200 text-gray-700",
 };
+
+const STATUT_LABELS: Record<string, string> = {
+  DISPONIBLE: "Disponible", ATTRIBUE: "Attribué", MAINTENANCE: "Maintenance",
+  EN_PANNE: "En panne", REFORME: "Réformé", HORS_SERVICE: "Hors service",
+};
+
+const FICHIER_ACCEPT = ".pdf,.jpg,.jpeg,.png,.doc,.docx";
 
 const TYPE_LABELS: Record<string, string> = {
   ORDINATEUR_PORTABLE: "Laptop", ORDINATEUR_FIXE: "Desktop",
   ECRAN: "Écran", SOURIS: "Souris", CLAVIER: "Clavier",
   TELEPHONE: "Téléphone", TABLETTE: "Tablette", IMPRIMANTE: "Imprimante",
   SWITCH: "Switch", ROUTEUR: "Routeur", ONDULEUR: "Onduleur",
-  AP: "AP", SERVEUR: "Serveur", PARE_FEU: "Pare-feu", AUTRE: "Autre",
+  AP: "AP", SERVEUR: "Serveur", PARE_FEU: "Pare-feu", CASQUE: "Casque", AUTRE: "Autre",
 };
 
 const TYPES_WITH_IP = ["ORDINATEUR_PORTABLE", "ORDINATEUR_FIXE", "SWITCH", "ROUTEUR"];
@@ -109,6 +117,12 @@ export function MaterielsContent() {
       .catch(() => {})
       .finally(() => setRefLoading(false));
   }, [form.type_materiel, formOpen, editing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [rebutFile, setRebutFile] = useState<File | null>(null);
+  const [editingRebutNom, setEditingRebutNom] = useState<string | null>(null);
+  // fiche de décharge signée jointe à l'assignation
+  const [assignDechargeFile, setAssignDechargeFile] = useState<File | null>(null);
+  const [bulkDechargeFile,   setBulkDechargeFile]   = useState<File | null>(null);
+  const [fileBusy, setFileBusy] = useState(false);
 
   // modal Gérer
   const [gererItem,   setGererItem]   = useState<Materiel | null>(null);
@@ -281,6 +295,8 @@ export function MaterielsContent() {
   const openCreate = () => {
     setForm(EMPTY_FORM);
     setEditing(null);
+    setRebutFile(null);
+    setEditingRebutNom(null);
     setFormOpen(true);
   };
 
@@ -303,6 +319,8 @@ export function MaterielsContent() {
       date_acquisition: m.date_acquisition ?? "",
     });
     setEditing(m.id);
+    setRebutFile(null);
+    setEditingRebutNom(m.fichier_rebut_nom ?? null);
     setFormOpen(true);
   };
 
@@ -328,6 +346,13 @@ export function MaterielsContent() {
     try {
       if (editing) await materielService.update(editing, payload);
       else         await materielService.create(payload);
+      if (editing && rebutFile && form.statut === "HORS_SERVICE") {
+        try {
+          await materielService.uploadRebut(editing, rebutFile);
+        } catch (err: any) {
+          toast.error(err?.response?.data?.detail ?? "Matériel enregistré, mais le fichier de mise au rebut n'a pas pu être joint");
+        }
+      }
       toast.success(editing ? "Matériel mis à jour" : "Matériel créé");
       setFormOpen(false);
       load();
@@ -495,6 +520,7 @@ export function MaterielsContent() {
     setAssignEmpQuery("");
     setAssignEmpResults([]);
     setAssignEmpOpen(false);
+    setAssignDechargeFile(null);
     setGererMode("assigner");
   };
 
@@ -503,7 +529,7 @@ export function MaterielsContent() {
     if (!assignForm.employee_id) { toast.error("Veuillez sélectionner un employé"); return; }
     setAssignLoading(true);
     try {
-      await attributionService.create({
+      const created = await attributionService.create({
         materiel_id:        gererItem.id,
         employee_id:        assignForm.employee_id,
         employee_nom:       assignForm.employee_nom,
@@ -515,6 +541,14 @@ export function MaterielsContent() {
         etat_remise:        assignForm.etat_remise,
         notes:              assignForm.notes || null,
       });
+      if (assignDechargeFile) {
+        try {
+          await attributionService.uploadDecharge(created.id, assignDechargeFile);
+        } catch (err: any) {
+          toast.error(err?.response?.data?.detail ?? "Matériel assigné, mais la fiche de décharge n'a pas pu être jointe");
+        }
+      }
+      setAssignDechargeFile(null);
       toast.success("Matériel assigné avec succès");
       setGererItem(null);
       setGererMode("menu");
@@ -524,6 +558,60 @@ export function MaterielsContent() {
     } finally {
       setAssignLoading(false);
     }
+  };
+
+  // ── Pièces jointes ──────────────────────────────────────────────────────────
+  const uploadRebutDetail = async (file: File) => {
+    if (!detailItem) return;
+    setFileBusy(true);
+    try {
+      const updated = await materielService.uploadRebut(detailItem.id, file);
+      setDetailItem({ ...detailItem, fichier_rebut_nom: updated.fichier_rebut_nom });
+      toast.success("Fichier de mise au rebut joint");
+      load();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail ?? "Impossible de joindre le fichier");
+    } finally { setFileBusy(false); }
+  };
+
+  const deleteRebutDetail = async () => {
+    if (!detailItem || !confirm("Retirer le fichier de mise au rebut ?")) return;
+    setFileBusy(true);
+    try {
+      await materielService.deleteRebut(detailItem.id);
+      setDetailItem({ ...detailItem, fichier_rebut_nom: null });
+      toast.success("Fichier retiré");
+      load();
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail ?? "Impossible de retirer le fichier");
+    } finally { setFileBusy(false); }
+  };
+
+  const downloadRebut = (m: Materiel) =>
+    materielService.downloadRebut(m.id, m.fichier_rebut_nom || `rebut_${m.id}`)
+      .catch(() => toast.error("Fichier introuvable"));
+
+  const uploadDechargeParcours = async (attrId: number, file: File) => {
+    setFileBusy(true);
+    try {
+      const updated = await attributionService.uploadDecharge(attrId, file);
+      setParcoursHistory(h => h.map(a => a.id === attrId ? { ...a, fichier_decharge_nom: updated.fichier_decharge_nom } : a));
+      toast.success("Fiche de décharge jointe");
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail ?? "Impossible de joindre la fiche de décharge");
+    } finally { setFileBusy(false); }
+  };
+
+  const deleteDechargeParcours = async (attrId: number) => {
+    if (!confirm("Retirer la fiche de décharge ?")) return;
+    setFileBusy(true);
+    try {
+      await attributionService.deleteDecharge(attrId);
+      setParcoursHistory(h => h.map(a => a.id === attrId ? { ...a, fichier_decharge_nom: null } : a));
+      toast.success("Fiche de décharge retirée");
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail ?? "Impossible de retirer la fiche");
+    } finally { setFileBusy(false); }
   };
 
   const openParcours = async (m: Materiel) => {
@@ -570,10 +658,19 @@ export function MaterielsContent() {
     if (bulkSelectedIds.size === 0)  { toast.error("Sélectionnez au moins un matériel"); return; }
     setBulkAssignLoading(true);
     try {
-      await attributionService.bulkAssign({
+      const createdIds = await attributionService.bulkAssign({
         ...bulkAssignForm,
         materiel_ids: Array.from(bulkSelectedIds),
       });
+      if (bulkDechargeFile && createdIds.length > 0) {
+        const results = await Promise.allSettled(
+          createdIds.map(id => attributionService.uploadDecharge(id, bulkDechargeFile))
+        );
+        if (results.some(r => r.status === "rejected")) {
+          toast.error("La fiche de décharge n'a pas pu être jointe à toutes les attributions");
+        }
+      }
+      setBulkDechargeFile(null);
       toast.success(`${bulkSelectedIds.size} matériel(s) assigné(s) — attestation téléchargée`);
       setBulkAssignOpen(false);
       setBulkSelectedIds(new Set());
@@ -695,7 +792,7 @@ export function MaterielsContent() {
             </button>
             )}
             {!isViewer && (
-            <button onClick={() => { setBulkAssignOpen(true); setBulkSelectedIds(new Set()); setBulkAssignEmpQuery(""); setBulkAssignForm({ employee_id: "", employee_nom: "", employee_prenom: "", employee_matricule: "", employee_service: "", employee_poste: "", date_attribution: new Date().toISOString().split("T")[0], etat_remise: "BON" }); }}
+            <button onClick={() => { setBulkAssignOpen(true); setBulkDechargeFile(null); setBulkSelectedIds(new Set()); setBulkAssignEmpQuery(""); setBulkAssignForm({ employee_id: "", employee_nom: "", employee_prenom: "", employee_matricule: "", employee_service: "", employee_poste: "", date_attribution: new Date().toISOString().split("T")[0], etat_remise: "BON" }); }}
               className="flex items-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-sm font-semibold transition shadow-sm">
               <User size={15} /> Assignation en masse
             </button>
@@ -732,6 +829,9 @@ export function MaterielsContent() {
           <StatCard label="Maintenance" value={stats.maintenance ?? "—"} color="bg-amber-500"
             onClick={() => setStatut(statut === "MAINTENANCE" ? "" : "MAINTENANCE")}
             active={statut === "MAINTENANCE"} />
+          <StatCard label="Hors service" value={stats.hors_service ?? "—"} color="bg-gray-500"
+            onClick={() => setStatut(statut === "HORS_SERVICE" ? "" : "HORS_SERVICE")}
+            active={statut === "HORS_SERVICE"} />
         </div>
 
         {/* ── Filtres avancés ── */}
@@ -883,6 +983,7 @@ export function MaterielsContent() {
                       : m.statut === "MAINTENANCE" ? "Maintenance"
                       : m.statut === "EN_PANNE"    ? "En panne"
                       : m.statut === "REFORME"     ? "Réformé"
+                      : m.statut === "HORS_SERVICE" ? "Hors service"
                       : m.statut}
                   </span>
                 </td>
@@ -1005,7 +1106,7 @@ export function MaterielsContent() {
               </div>
               <div className="flex items-center gap-2">
                 <span className={`px-2 py-0.5 rounded-lg text-xs font-semibold ${STATUT_COLORS[detailItem.statut]}`}>
-                  {detailItem.statut}
+                  {STATUT_LABELS[detailItem.statut] ?? detailItem.statut}
                 </span>
                 <button onClick={() => setDetailItem(null)}
                   className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 transition">
@@ -1058,6 +1159,41 @@ export function MaterielsContent() {
                 <div className="py-4 space-y-1.5">
                   <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">Description</p>
                   <p className="text-xs text-gray-600 leading-relaxed">{detailItem.description}</p>
+                </div>
+              )}
+
+              {/* Mise au rebut (matériel Hors Service) */}
+              {(detailItem.statut === "HORS_SERVICE" || detailItem.fichier_rebut_nom) && (
+                <div className="py-4 space-y-2">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">Mise au rebut</p>
+                  {detailItem.fichier_rebut_nom ? (
+                    <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
+                      <FileText size={14} className="text-gray-500 shrink-0" />
+                      <button onClick={() => downloadRebut(detailItem)}
+                        className="flex-1 min-w-0 text-left text-xs font-semibold text-camublue-900 hover:underline truncate"
+                        title="Télécharger">
+                        {detailItem.fichier_rebut_nom}
+                      </button>
+                      <button onClick={() => downloadRebut(detailItem)}
+                        className="p-1 rounded-lg text-gray-400 hover:text-camublue-900 hover:bg-gray-100 transition" title="Télécharger">
+                        <Download size={13} />
+                      </button>
+                      {!isViewer && (
+                        <button onClick={deleteRebutDetail} disabled={fileBusy}
+                          className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition disabled:opacity-50" title="Retirer">
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  ) : !isViewer ? (
+                    <label className={`flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer ${fileBusy ? "opacity-50 pointer-events-none" : ""}`}>
+                      <Upload size={13} /> Joindre le fichier de mise au rebut
+                      <input type="file" accept={FICHIER_ACCEPT} className="hidden"
+                        onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadRebutDetail(f); }} />
+                    </label>
+                  ) : (
+                    <span className="text-xs text-gray-300">Aucun fichier joint</span>
+                  )}
                 </div>
               )}
 
@@ -1338,6 +1474,32 @@ export function MaterielsContent() {
                                   {a.notes_restitution || a.notes}
                                 </p>
                               )}
+                              {/* Fiche de décharge signée */}
+                              <div className="mt-2 flex items-center gap-2 text-xs">
+                                <FileText size={12} className="text-gray-400 shrink-0" />
+                                {a.fichier_decharge_nom ? (
+                                  <>
+                                    <button onClick={() => attributionService.downloadDecharge(a.id, a.fichier_decharge_nom).catch(() => toast.error("Fichier introuvable"))}
+                                      className="min-w-0 truncate font-semibold text-camublue-900 hover:underline" title="Télécharger la décharge">
+                                      Décharge : {a.fichier_decharge_nom}
+                                    </button>
+                                    {!isViewer && (
+                                      <button onClick={() => deleteDechargeParcours(a.id)} disabled={fileBusy}
+                                        className="p-0.5 rounded text-gray-400 hover:text-red-500 transition disabled:opacity-50" title="Retirer">
+                                        <Trash2 size={11} />
+                                      </button>
+                                    )}
+                                  </>
+                                ) : !isViewer ? (
+                                  <label className={`cursor-pointer text-gray-500 hover:text-camublue-900 hover:underline ${fileBusy ? "opacity-50 pointer-events-none" : ""}`}>
+                                    Joindre la fiche de décharge
+                                    <input type="file" accept={FICHIER_ACCEPT} className="hidden"
+                                      onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadDechargeParcours(a.id, f); }} />
+                                  </label>
+                                ) : (
+                                  <span className="text-gray-300">Pas de fiche de décharge</span>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -1599,6 +1761,26 @@ export function MaterielsContent() {
                     placeholder="Optionnel" className="input-base" />
                 </div>
 
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1.5">Fiche de décharge signée</label>
+                  {assignDechargeFile ? (
+                    <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
+                      <FileText size={14} className="text-gray-500 shrink-0" />
+                      <span className="flex-1 min-w-0 text-xs font-semibold text-gray-700 truncate">{assignDechargeFile.name}</span>
+                      <button onClick={() => setAssignDechargeFile(null)}
+                        className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition">
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer">
+                      <Upload size={13} /> Joindre un fichier (PDF, image…) — optionnel
+                      <input type="file" accept={FICHIER_ACCEPT} className="hidden"
+                        onChange={e => { setAssignDechargeFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                    </label>
+                  )}
+                </div>
+
                 <div className="flex gap-3 pt-1">
                   <button onClick={() => setGererMode("menu")}
                     className="flex-1 border border-gray-200 rounded-xl py-2.5 text-sm font-medium hover:bg-gray-50 transition">
@@ -1727,7 +1909,32 @@ export function MaterielsContent() {
                     <option value="MAINTENANCE">Maintenance</option>
                     <option value="EN_PANNE">En panne</option>
                     <option value="REFORME">Réformé</option>
+                    <option value="HORS_SERVICE">Hors service</option>
                   </select>
+                  {form.statut === "HORS_SERVICE" && (
+                    <div className="mt-3">
+                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Fichier de mise au rebut</label>
+                      {rebutFile ? (
+                        <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
+                          <FileText size={14} className="text-gray-500 shrink-0" />
+                          <span className="flex-1 min-w-0 text-xs font-semibold text-gray-700 truncate">{rebutFile.name}</span>
+                          <button onClick={() => setRebutFile(null)}
+                            className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition">
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer">
+                          <Upload size={13} /> {editingRebutNom ? "Remplacer le fichier joint" : "Joindre le fichier (PDF, image…)"}
+                          <input type="file" accept={FICHIER_ACCEPT} className="hidden"
+                            onChange={e => { setRebutFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                        </label>
+                      )}
+                      {editingRebutNom && !rebutFile && (
+                        <p className="mt-1 text-xs text-gray-400 truncate">Fichier actuel : {editingRebutNom}</p>
+                      )}
+                    </div>
+                  )}
                   {form.statut === "EN_PANNE" && (
                     <p className="mt-1.5 text-xs text-orange-600 flex items-center gap-1">
                       <AlertTriangle size={11} /> Ce matériel ne pourra plus être attribué tant qu'il est en panne.
@@ -2227,6 +2434,27 @@ export function MaterielsContent() {
                     <option value="USAGE">Usagé</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Fiche de décharge signée */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Fiche de décharge signée</label>
+                {bulkDechargeFile ? (
+                  <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
+                    <FileText size={14} className="text-gray-500 shrink-0" />
+                    <span className="flex-1 min-w-0 text-xs font-semibold text-gray-700 truncate">{bulkDechargeFile.name}</span>
+                    <button onClick={() => setBulkDechargeFile(null)}
+                      className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition">
+                      <X size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer">
+                    <Upload size={13} /> Joindre un fichier — optionnel, rattaché à chaque matériel assigné
+                    <input type="file" accept={FICHIER_ACCEPT} className="hidden"
+                      onChange={e => { setBulkDechargeFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                  </label>
+                )}
               </div>
 
               {/* Sélection matériels */}

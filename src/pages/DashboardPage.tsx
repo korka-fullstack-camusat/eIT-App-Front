@@ -9,7 +9,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { materielService, simService, attributionService, factureService, siteService } from "@/services/api";
 import type { FactureTelecom, NumeroSIM, Materiel, Attribution, SiteGSM } from "@/types";
 
-interface Stats     { total: number; disponible: number; attribue: number; maintenance: number; reforme: number; }
+interface Stats     { total: number; disponible: number; attribue: number; maintenance: number; reforme: number; hors_service?: number; }
 interface TypeRow   { type: string; count: number; }
 interface AttrStats { active: number; cloturee: number; employees_actifs: number; par_service: { service: string; count: number }[]; }
 
@@ -19,7 +19,8 @@ const MOIS_COURTS = ["","Jan","Fév","Mar","Avr","Mai","Juin","Juil","Aoû","Sep
 const TYPE_LABELS: Record<string, string> = {
   ORDINATEUR_PORTABLE:"PC Portable", ORDINATEUR_FIXE:"PC Bureau", ECRAN:"Écran",
   SOURIS:"Souris", CLAVIER:"Clavier", TELEPHONE:"Téléphone", IMPRIMANTE:"Imprimante",
-  SWITCH:"Switch", ROUTEUR:"Routeur", ONDULEUR:"Onduleur", AUTRE:"Autre",
+  SWITCH:"Switch", ROUTEUR:"Routeur", ONDULEUR:"Onduleur", TABLETTE:"Tablette",
+  AP:"AP", SERVEUR:"Serveur", PARE_FEU:"Pare-feu", CASQUE:"Casque", AUTRE:"Autre",
 };
 
 // ── Donut SVG ─────────────────────────────────────────────────────────────────
@@ -247,6 +248,7 @@ export default function DashboardPage() {
     { label:"Attribué",    value:stats.attribue,    color:"#1e6091" },
     { label:"Maintenance", value:stats.maintenance, color:"#64748b" },
     { label:"Réformé",     value:stats.reforme,     color:"#94a3b8" },
+    { label:"Hors service", value:stats.hors_service ?? 0, color:"#cbd5e1" },
   ] : [];
 
   const donutType = byType.slice(0, 5).map((r, i) => ({
@@ -647,6 +649,7 @@ export default function DashboardPage() {
                     { label:"Attribué",    color:"#1e6091", val:stats?.attribue    ?? 0 },
                     { label:"Maintenance", color:"#64748b", val:stats?.maintenance ?? 0 },
                     { label:"Réformé",     color:"#94a3b8", val:stats?.reforme     ?? 0 },
+                    { label:"Hors service", color:"#cbd5e1", val:stats?.hors_service ?? 0 },
                   ].map(r => (
                     <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
                       <div className="flex items-center gap-1.5">
@@ -690,6 +693,7 @@ export default function DashboardPage() {
                   : "—"} />
               <KpiRow label="En maintenance"    value={stats?.maintenance ?? 0} colorDot="#f59e0b" />
               <KpiRow label="Réformés"          value={stats?.reforme     ?? 0} colorDot="#ef4444" />
+              <KpiRow label="Hors service"      value={stats?.hors_service ?? 0} colorDot="#6b7280" />
             </div>
           </div>
         </SCard>

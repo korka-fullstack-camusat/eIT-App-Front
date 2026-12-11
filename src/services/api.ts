@@ -29,8 +29,29 @@ ax.interceptors.response.use(
   }
 );
 
+// ── Pièces jointes ────────────────────────────────────────────────────────────
+const uploadFile = <T,>(url: string, file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return ax.post<T>(url, form, { headers: { "Content-Type": "multipart/form-data" } }).then(r => r.data);
+};
+
+// Télécharge un fichier protégé (le token est ajouté par l'intercepteur)
+const downloadFile = async (url: string, filename: string) => {
+  const resp = await ax.get(url, { responseType: "blob" });
+  const blobUrl = URL.createObjectURL(resp.data);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link); link.click();
+  document.body.removeChild(link); URL.revokeObjectURL(blobUrl);
+};
+
 // ── Matériels ─────────────────────────────────────────────────────────────────
 export const materielService = {
+  uploadRebut:   (id: number, file: File) => uploadFile<Materiel>(`/materiels/${id}/fichier-rebut`, file),
+  downloadRebut: (id: number, filename: string) => downloadFile(`/materiels/${id}/fichier-rebut`, filename),
+  deleteRebut:   (id: number) => ax.delete<Materiel>(`/materiels/${id}/fichier-rebut`).then(r => r.data),
   getAll:   (params?: { statut?: string; type_materiel?: string; etat?: string; projet?: string; assigne?: string; search?: string }) => ax.get<Materiel[]>("/materiels/", { params }).then(r => r.data),
   get:      (id: number)    => ax.get<Materiel>(`/materiels/${id}`).then(r => r.data),
   create:   (data: any)     => ax.post<Materiel>("/materiels/", data).then(r => r.data),
@@ -87,6 +108,9 @@ export const materielService = {
 
 // ── Attributions ──────────────────────────────────────────────────────────────
 export const attributionService = {
+  uploadDecharge:   (id: number, file: File) => uploadFile<Attribution>(`/attributions/${id}/fichier-decharge`, file),
+  downloadDecharge: (id: number, filename: string) => downloadFile(`/attributions/${id}/fichier-decharge`, filename),
+  deleteDecharge:   (id: number) => ax.delete<Attribution>(`/attributions/${id}/fichier-decharge`).then(r => r.data),
   getAll:         (params?: { employee_id?: number; statut?: string }) =>
     ax.get<Attribution[]>("/attributions/", { params }).then(r => r.data),
   getByEmployee:  (id: number) => ax.get<Attribution[]>(`/attributions/employee/${id}`).then(r => r.data),
@@ -100,8 +124,10 @@ export const attributionService = {
   stats:           ()           => ax.get("/attributions/stats/summary").then(r => r.data),
   dechargeUrl:     (id: number) => `${BASE}/templates/decharge/${id}`,
   attestationUrl:  (employeeId: number) => `${BASE}/templates/attestation/employee/${employeeId}`,
-  bulkAssign: async (payload: any) => {
+  bulkAssign: async (payload: any): Promise<number[]> => {
     const response = await ax.post("/attributions/bulk", payload, { responseType: "blob" });
+    const ids = String(response.headers["x-attribution-ids"] || "")
+      .split(",").map(s => parseInt(s, 10)).filter(n => !isNaN(n));
     const contentType = String(response.headers["content-type"] || "application/pdf");
     const isDocx = contentType.includes("wordprocessingml");
     const ext  = isDocx ? "docx" : "pdf";
@@ -112,6 +138,7 @@ export const attributionService = {
     link.setAttribute("download", `attestation_assignation.${ext}`);
     document.body.appendChild(link); link.click();
     document.body.removeChild(link); URL.revokeObjectURL(url);
+    return ids;
   },
   bulkRecuperation: async (payload: any) => {
     const response = await ax.post("/attributions/bulk-recuperation", payload, { responseType: "blob" });

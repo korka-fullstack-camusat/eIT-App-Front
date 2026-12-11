@@ -3,10 +3,10 @@
 export type TypeMateriel =
   | "ORDINATEUR_PORTABLE" | "ORDINATEUR_FIXE" | "ECRAN" | "SOURIS"
   | "CLAVIER" | "TELEPHONE" | "TABLETTE" | "IMPRIMANTE" | "SWITCH" | "ROUTEUR"
-  | "ONDULEUR" | "AUTRE";
+  | "ONDULEUR" | "AP" | "SERVEUR" | "PARE_FEU" | "CASQUE" | "AUTRE";
 
 export type EtatMateriel  = "NEUF" | "BON" | "USAGE" | "DEFECTUEUX";
-export type StatutMateriel = "DISPONIBLE" | "ATTRIBUE" | "MAINTENANCE" | "EN_PANNE" | "REFORME";
+export type StatutMateriel = "DISPONIBLE" | "ATTRIBUE" | "MAINTENANCE" | "EN_PANNE" | "REFORME" | "HORS_SERVICE";
 
 export interface AttributionActiveInfo {
   employee_nom:       string;
@@ -35,6 +35,7 @@ export interface Materiel {
   description:        string | null;
   created_at:         string;
   attribution_active: AttributionActiveInfo | null;
+  fichier_rebut_nom?: string | null;
 }
 
 // ── Attributions ──────────────────────────────────────────────────────────────
@@ -59,6 +60,7 @@ export interface Attribution {
   date_restitution:   string | null;
   motif_restitution:  MotifRestitution | null;
   notes_restitution:  string | null;
+  fichier_decharge_nom?: string | null;
   created_at:         string;
 }
 

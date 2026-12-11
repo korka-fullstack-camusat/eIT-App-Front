@@ -133,6 +133,7 @@ function ExportModal({ onClose, onExported }: { onClose: () => void; onExported:
                     { value: "MAINTENANCE", label: "Maintenance" },
                     { value: "EN_PANNE",    label: "En panne" },
                     { value: "REFORME",     label: "Réformé" },
+                    { value: "HORS_SERVICE", label: "Hors service" },
                   ]}
                 />
                 <FilterSelect label="Type" value={matType} onChange={setMatType}
@@ -147,6 +148,7 @@ function ExportModal({ onClose, onExported }: { onClose: () => void; onExported:
                     { value: "SWITCH",              label: "Switch" },
                     { value: "ROUTEUR",             label: "Routeur" },
                     { value: "SERVEUR",             label: "Serveur" },
+                    { value: "CASQUE",              label: "Casque" },
                     { value: "AUTRE",               label: "Autre" },
                   ]}
                 />

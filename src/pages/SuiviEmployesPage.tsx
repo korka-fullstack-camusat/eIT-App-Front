@@ -9,14 +9,14 @@ const TYPE_LABELS: Record<string, string> = {
   ECRAN: "Écran", SOURIS: "Souris", CLAVIER: "Clavier",
   TELEPHONE: "Téléphone", TABLETTE: "Tablette", IMPRIMANTE: "Imprimante",
   SWITCH: "Switch", ROUTEUR: "Routeur", ONDULEUR: "Onduleur",
-  AP: "AP", SERVEUR: "Serveur", PARE_FEU: "Pare-feu", AUTRE: "Autre",
+  AP: "AP", SERVEUR: "Serveur", PARE_FEU: "Pare-feu", CASQUE: "Casque", AUTRE: "Autre",
 };
 
 const TYPE_ICONS: Record<string, string> = {
   ORDINATEUR_PORTABLE: "💻", ORDINATEUR_FIXE: "🖥️", ECRAN: "🖥️",
   SOURIS: "🖱️", CLAVIER: "⌨️", TELEPHONE: "📱", TABLETTE: "📱",
   IMPRIMANTE: "🖨️", SWITCH: "🔀", ROUTEUR: "📡", ONDULEUR: "🔋",
-  AP: "📶", SERVEUR: "🗄️", PARE_FEU: "🔒", AUTRE: "📦",
+  AP: "📶", SERVEUR: "🗄️", PARE_FEU: "🔒", CASQUE: "🎧", AUTRE: "📦",
 };
 
 function fmt(d?: string | null) {
