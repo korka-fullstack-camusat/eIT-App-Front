@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { attributionService, materielService, employeeService, templateService } from "@/services/api";
+import { attributionService, materielService, employeeService, templateService, ouvrirOnglet } from "@/services/api";
 import type { Attribution, Materiel, Employee } from "@/types";
 
 // ── Carte statistique ─────────────────────────────────────────────────────────
@@ -162,6 +162,7 @@ export function AttributionsContent() {
   const [majForm,         setMajForm]         = useState<any>({ etat_remise: "", notes: "" });
   const [restitutedGroup, setRestitutedGroup] = useState<Attribution[]>([]);
   const [dechargeSelect,  setDechargeSelect]  = useState<number[]>([]);
+  const [genDecharge,     setGenDecharge]     = useState(true); // fiche de décharge à la création
 
   // Formulaire nouvelle attribution
   const [multiMode,        setMultiMode]        = useState(false);
@@ -299,13 +300,21 @@ export function AttributionsContent() {
     );
   };
 
+  // Fiche de décharge à signer : un seul PDF pour tous les matériels remis
+  const genererDecharge = async (attrs: Attribution[], win: Window | null) => {
+    if (!genDecharge || attrs.length === 0) { win?.close(); return; }
+    await attributionService.ficheDecharge(attrs.map(a => a.id), win)
+      .catch(() => { win?.close(); toast.error("Impossible de générer la fiche de décharge"); });
+  };
+
   const handleAttribution = async () => {
     if (!empSelected) { toast.error("Veuillez sélectionner un employé"); return; }
 
     if (multiMode) {
       if (selectedMaterielIds.length === 0) { toast.error("Veuillez sélectionner au moins un matériel"); return; }
+      const win = genDecharge ? ouvrirOnglet() : null;
       try {
-        await Promise.all(
+        const created = await Promise.all(
           selectedMaterielIds.map(materielId =>
             attributionService.create({
               materiel_id:        materielId,
@@ -323,16 +332,19 @@ export function AttributionsContent() {
           )
         );
         toast.success(`${selectedMaterielIds.length} attribution(s) créée(s)`);
+        await genererDecharge(created, win);
         setLastEmployeeId(empSelected.id);
         setModal(null);
         load();
       } catch (e: any) {
+        win?.close();
         toast.error(e?.response?.data?.detail ?? "Erreur lors de la création");
       }
     } else {
       if (!form.materiel_id) { toast.error("Veuillez sélectionner un matériel"); return; }
+      const win = genDecharge ? ouvrirOnglet() : null;
       try {
-        await attributionService.create({
+        const created = await attributionService.create({
           materiel_id:        Number(form.materiel_id),
           employee_id:        empSelected.id,
           employee_nom:       empSelected.nom,
@@ -346,10 +358,12 @@ export function AttributionsContent() {
           notes:              form.notes || null,
         });
         toast.success("Attribution créée");
+        await genererDecharge([created], win);
         setLastEmployeeId(empSelected.id);
         setModal(null);
         load();
       } catch (e: any) {
+        win?.close();
         toast.error(e?.response?.data?.detail ?? "Erreur lors de la création");
       }
     }
@@ -1339,6 +1353,12 @@ export function AttributionsContent() {
                   onChange={e => setForm((p: any) => ({ ...p, notes: e.target.value }))}
                   rows={2} placeholder="Informations complémentaires…" className="input-base resize-none" />
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
+                <input type="checkbox" checked={genDecharge} onChange={e => setGenDecharge(e.target.checked)}
+                  className="rounded border-gray-300 text-camublue-900 focus:ring-camublue-900" />
+                Générer la fiche de décharge à signer (s'ouvre dans le navigateur)
+              </label>
 
               <div className="flex gap-3 pt-1">
                 <button onClick={() => setModal(null)}

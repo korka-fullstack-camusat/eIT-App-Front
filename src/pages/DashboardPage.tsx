@@ -2,11 +2,11 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Phone, Monitor, Receipt, ClipboardList, Wallet,
-  TrendingUp, TrendingDown, MapPin, Smartphone,
+  TrendingUp, TrendingDown, MapPin, Smartphone, KeyRound, AlertTriangle, ArrowRight,
 } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
-import { materielService, simService, attributionService, factureService, siteService } from "@/services/api";
+import { materielService, simService, attributionService, factureService, siteService, ax } from "@/services/api";
 import type { FactureTelecom, NumeroSIM, Materiel, Attribution, SiteGSM } from "@/types";
 
 interface Stats     { total: number; disponible: number; attribue: number; maintenance: number; reforme: number; hors_service?: number; vole?: number; }
@@ -125,6 +125,150 @@ function SCard({ icon, title, badge, accent, children, flex }: {
   );
 }
 
+// ── Onglets ───────────────────────────────────────────────────────────────────
+type Onglet = "parc" | "telephonie" | "factures" | "licences";
+const ONGLETS: { id: Onglet; label: string; icon: typeof Monitor }[] = [
+  { id: "parc",       label: "Parc informatique", icon: Monitor },
+  { id: "telephonie", label: "Téléphonie",        icon: Phone },
+  { id: "factures",   label: "Factures",          icon: Receipt },
+  { id: "licences",   label: "Licences",          icon: KeyRound },
+];
+
+// ── Licences (résumé des échéances) ───────────────────────────────────────────
+const LICENCE_SOURCES = [
+  { id: "kaspersky", label: "Kaspersky",       color: "#003c71" },
+  { id: "m365",      label: "Microsoft 365",   color: "#1e6091" },
+  { id: "adobe",     label: "Adobe",           color: "#2d9cdb" },
+  { id: "powerbi",   label: "Power BI",        color: "#64748b" },
+] as const;
+type LicencesData = Record<(typeof LICENCE_SOURCES)[number]["id"], any[]>;
+
+const ajouterJours = (d: string, n: number) => {
+  const dt = new Date(d); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10);
+};
+// Même règle que la page Suivi Licences : date d'expiration, sinon début / activation + 1 an
+const echeance = (item: any): string | null =>
+  item.date_expiration || (item.date_debut ? ajouterJours(item.date_debut, 365)
+    : item.date_activation ? ajouterJours(item.date_activation, 365) : null);
+const joursRestants = (d: string) => Math.ceil((new Date(d).getTime() - Date.now()) / 86400000);
+
+function resumeLicences(data: LicencesData) {
+  const lignes = LICENCE_SOURCES.map(src => {
+    const items = data[src.id] ?? [];
+    let actives = 0, bientot = 0, expirees = 0, sansDate = 0;
+    items.forEach(it => {
+      const e = echeance(it);
+      if (!e) { sansDate++; return; }
+      const j = joursRestants(e);
+      if (j < 0) expirees++; else if (j <= 90) bientot++; else actives++;
+    });
+    return { ...src, total: items.length, actives, bientot, expirees, sansDate };
+  });
+  const prochaines = LICENCE_SOURCES.flatMap(src => (data[src.id] ?? []).map(it => ({
+    source: src.label, color: src.color,
+    nom: it.produit || it.compte_organisateur || it.compte_powerbi || it.utilisateur || it.email_compte || it.code_activation || "—",
+    detail: [it.produit && it.code_activation, it.produit && it.utilisateur, it.fournisseur].filter(Boolean).join(" · "),
+    exp: echeance(it),
+  }))).filter((x): x is typeof x & { exp: string } => !!x.exp && joursRestants(x.exp) <= 90)
+    .sort((a, b) => a.exp.localeCompare(b.exp));
+  const alertes = lignes.reduce((n, l) => n + l.bientot + l.expirees, 0);
+  return { lignes, prochaines, alertes };
+}
+
+function LicencesDashboard({ licences }: { licences: LicencesData | null }) {
+  if (!licences) return <p className="text-gray-400 text-sm text-center py-10">Chargement…</p>;
+  const { lignes, prochaines } = resumeLicences(licences);
+  const tot = lignes.reduce((a, l) => ({
+    total: a.total + l.total, actives: a.actives + l.actives,
+    bientot: a.bientot + l.bientot, expirees: a.expirees + l.expirees,
+  }), { total: 0, actives: 0, bientot: 0, expirees: 0 });
+  const kpis = [
+    { label: "Licences suivies",          value: tot.total,    cls: "text-camublue-900" },
+    { label: "Actives (> 3 mois)",        value: tot.actives,  cls: "text-emerald-600" },
+    { label: "Expirent sous 3 mois",      value: tot.bientot,  cls: "text-orange-500" },
+    { label: "Expirées",                  value: tot.expirees, cls: "text-red-600" },
+  ];
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {kpis.map(k => (
+          <div key={k.label} className="bg-white rounded-2xl border border-gray-100 shadow-card px-5 py-4">
+            <p className="text-[11px] text-gray-400 font-semibold uppercase tracking-wide">{k.label}</p>
+            <p className={`mt-1 text-2xl font-bold ${k.cls}`}>{k.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-5 items-start">
+        <SCard icon={<KeyRound size={12} className="text-white"/>} title="Par éditeur" accent="bg-camublue-900">
+          <div className="p-4 space-y-3">
+            {lignes.map(l => (
+              <div key={l.id}>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span className="font-semibold text-gray-700 flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: l.color }} />{l.label}
+                  </span>
+                  <span className="text-gray-500">
+                    <strong className="text-gray-800">{l.total}</strong> au total
+                    {l.bientot > 0 && <> · <span className="text-orange-500 font-semibold">{l.bientot} bientôt</span></>}
+                    {l.expirees > 0 && <> · <span className="text-red-600 font-semibold">{l.expirees} expirée{l.expirees > 1 ? "s" : ""}</span></>}
+                  </span>
+                </div>
+                <div className="h-2 bg-gray-100 rounded-full overflow-hidden flex">
+                  {l.total > 0 && <>
+                    <div className="h-full bg-emerald-500" style={{ width: `${(l.actives / l.total) * 100}%` }} />
+                    <div className="h-full bg-orange-400" style={{ width: `${(l.bientot / l.total) * 100}%` }} />
+                    <div className="h-full bg-red-500"    style={{ width: `${(l.expirees / l.total) * 100}%` }} />
+                  </>}
+                </div>
+              </div>
+            ))}
+            <div className="flex gap-4 pt-1 text-[11px] text-gray-500">
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />Active</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-400" />Expire sous 3 mois</span>
+              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Expirée</span>
+            </div>
+          </div>
+        </SCard>
+
+        <SCard icon={<AlertTriangle size={12} className="text-white"/>} title="Échéances à traiter"
+          badge={`${prochaines.length}`} accent={prochaines.length ? "bg-orange-500" : "bg-camublue-900"}>
+          <div className="p-2">
+            {prochaines.length === 0 ? (
+              <p className="text-gray-400 text-xs text-center py-6">Aucune licence n'expire dans les 3 prochains mois</p>
+            ) : (
+              <ul className="divide-y divide-gray-50 max-h-[340px] overflow-y-auto">
+                {prochaines.map((p, i) => {
+                  const j = joursRestants(p.exp);
+                  return (
+                    <li key={i} className="flex items-center gap-3 px-3 py-2.5">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-gray-800 truncate">{p.nom}</p>
+                        <p className="text-[11px] text-gray-400 truncate">{p.source}{p.detail ? ` · ${p.detail}` : ""}</p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className={`text-xs font-bold ${j < 0 ? "text-red-600" : "text-orange-500"}`}>
+                          {j < 0 ? "Expirée" : `J−${j}`}
+                        </p>
+                        <p className="text-[11px] text-gray-400">{new Date(p.exp).toLocaleDateString("fr-FR")}</p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Link to="/licences"
+              className="mt-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-camublue-900 hover:bg-gray-50 rounded-xl transition">
+              Gérer les licences <ArrowRight size={13} />
+            </Link>
+          </div>
+        </SCard>
+      </div>
+    </div>
+  );
+}
+
 // ══ PAGE ══════════════════════════════════════════════════════════════════════
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -146,6 +290,12 @@ export default function DashboardPage() {
   }[]>([]);
   const [simsCoutEvolution,      setSimsCoutEvolution]      = useState<typeof sitesEvolution>([]);
   const [vehiculesCoutEvolution, setVehiculesCoutEvolution] = useState<typeof sitesEvolution>([]);
+  const [onglet, setOngletState] = useState<Onglet>(() => {
+    const o = localStorage.getItem("dashboard_onglet") as Onglet | null;
+    return o && ONGLETS.some(x => x.id === o) ? o : "parc";
+  });
+  const setOnglet = (o: Onglet) => { setOngletState(o); localStorage.setItem("dashboard_onglet", o); };
+  const [licences, setLicences] = useState<LicencesData | null>(null);
 
   useEffect(() => {
     materielService.stats().then(setStats).catch(() => {});
@@ -158,6 +308,8 @@ export default function DashboardPage() {
     siteService.statsEvolution().then(setSitesEvolution).catch(() => {});
     simService.statsEvolution("EMPLOYE").then(setSimsCoutEvolution).catch(() => {});
     simService.statsEvolution("M2M_VEHICULE").then(setVehiculesCoutEvolution).catch(() => {});
+    Promise.all(LICENCE_SOURCES.map(src => ax.get<any[]>(`/licences/${src.id}`).then(r => r.data).catch(() => [])))
+      .then(lists => setLicences(Object.fromEntries(LICENCE_SOURCES.map((src, i) => [src.id, lists[i]])) as LicencesData));
   }, []);
 
   useEffect(() => {
@@ -285,19 +437,38 @@ export default function DashboardPage() {
           <div>
             <h1 className="text-xl font-bold text-camublue-900">Tableau de bord</h1>
             <p className="text-gray-500 text-xs mt-0.5">
-              {user?.full_name ? `${user.full_name} · ` : ""}Vue d'ensemble · {periodeLabel}
+              {user?.full_name ? `${user.full_name} · ` : ""}{ONGLETS.find(o => o.id === onglet)?.label} · {onglet === "licences" ? "échéances" : onglet === "parc" ? filterAnnee : periodeLabel}
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={filterAnnee} onChange={e => setFilterAnnee(Number(e.target.value))}
+            {onglet !== "licences" && <select value={filterAnnee} onChange={e => setFilterAnnee(Number(e.target.value))}
               className="input-base w-auto px-3 py-2 text-sm font-semibold">
               {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
-            </select>
+            </select>}
           </div>
         </div>
 
+        {/* Onglets */}
+        <div className="flex gap-1 p-1 bg-white rounded-2xl border border-gray-100 shadow-card w-fit max-w-full overflow-x-auto mb-3">
+          {ONGLETS.map(({ id, label, icon: Icon }) => {
+            const alertes = id === "licences" && licences ? resumeLicences(licences).alertes : 0;
+            return (
+              <button key={id} onClick={() => setOnglet(id)}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition ${
+                  onglet === id ? "bg-camublue-900 text-white shadow-sm" : "text-gray-500 hover:text-camublue-900 hover:bg-gray-50"
+                }`}>
+                <Icon size={15} /> {label}
+                {alertes > 0 && (
+                  <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                    onglet === id ? "bg-white text-red-600" : "bg-red-500 text-white"}`}>{alertes}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Chips mois */}
-        {availableMonths.length > 0 && (
+        {(onglet === "telephonie" || onglet === "factures") && availableMonths.length > 0 && (
           <div className="flex gap-1.5 flex-wrap">
             <button onClick={() => setFilterMois(0)}
               className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
@@ -321,6 +492,141 @@ export default function DashboardPage() {
           GRILLE PRINCIPALE
       ════════════════════════════════════════════════════════════════════════ */}
       <div className="space-y-5">
+      {/* ── Onglet Parc informatique ── */}
+      {onglet === "parc" && (
+      <div className="grid lg:grid-cols-2 gap-5 items-start">
+        {/* ════ 3. PARC INFORMATIQUE ═══════════════════════════════════════════ */}
+        <SCard icon={<Monitor size={12} className="text-white"/>} title="Parc Informatique"
+          accent="bg-camublue-900">
+          <div className="p-4 space-y-4">
+
+            {/* 2 donuts côte à côte */}
+            <div className="flex gap-8 justify-center flex-wrap">
+              {/* État */}
+              <div className="flex flex-col items-center gap-2">
+                <DonutChart size={110} segments={donutEtat} total={stats?.total ?? 0} />
+                <div className="space-y-1 min-w-[110px]">
+                  {[
+                    { label:"Disponible",  color:"#003c71", val:stats?.disponible  ?? 0 },
+                    { label:"Attribué",    color:"#1e6091", val:stats?.attribue    ?? 0 },
+                    { label:"Maintenance", color:"#64748b", val:stats?.maintenance ?? 0 },
+                    { label:"Réformé",     color:"#94a3b8", val:stats?.reforme     ?? 0 },
+                    { label:"Hors service", color:"#cbd5e1", val:stats?.hors_service ?? 0 },
+                    { label:"Volé",        color:"#7c3aed", val:stats?.vole ?? 0 },
+                  ].map(r => (
+                    <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }}/>
+                        {r.label}
+                      </div>
+                      <span className="font-bold text-gray-700">{r.val}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Séparateur vertical */}
+              {donutType.length > 0 && <div className="hidden sm:block w-px bg-gray-100 self-stretch mx-2" />}
+
+              {/* Par type */}
+              {donutType.length > 0 && (
+                <div className="flex flex-col items-center gap-2">
+                  <DonutChart size={110} segments={donutType} total={stats?.total ?? 0} />
+                  <div className="space-y-1 min-w-[110px]">
+                    {donutType.map(r => (
+                      <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }}/>
+                          {r.label}
+                        </div>
+                        <span className="font-bold text-gray-700">{r.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* KPIs complémentaires */}
+            <div className="rounded-xl bg-gray-50 px-4 py-3 space-y-0">
+              <KpiRow label="Total équipements" value={stats?.total ?? 0} />
+              <KpiRow label="Taux d'attribution"
+                value={stats && stats.total > 0
+                  ? `${Math.round((stats.attribue / stats.total) * 100)}%`
+                  : "—"} />
+              <KpiRow label="En maintenance"    value={stats?.maintenance ?? 0} colorDot="#f59e0b" />
+              <KpiRow label="Réformés"          value={stats?.reforme     ?? 0} colorDot="#ef4444" />
+              <KpiRow label="Hors service"      value={stats?.hors_service ?? 0} colorDot="#6b7280" />
+              <KpiRow label="Volés"             value={stats?.vole ?? 0} colorDot="#7c3aed" />
+            </div>
+          </div>
+        </SCard>
+
+      {/* ── Ligne 4 : Attributions ── */}
+      {/* ════ 5. ATTRIBUTIONS ════════════════════════════════════════════════ */}
+      <SCard icon={<ClipboardList size={12} className="text-white"/>} title="Attributions"
+        badge={String(filterAnnee)} accent="bg-camublue-900">
+        <div className="p-4 space-y-4">
+
+          {/* Donut + top services */}
+          <div className="flex gap-4 items-start flex-wrap">
+            {attrStats && (
+              <div className="flex flex-col items-center gap-2 shrink-0">
+                <DonutChart size={110}
+                  segments={[
+                    { label:"Actives",   value:attrStats.active,   color:"#10b981" },
+                    { label:"Clôturées", value:attrStats.cloturee, color:"#94a3b8" },
+                  ].filter(s => s.value > 0)}
+                  total={attrStats.active + attrStats.cloturee}
+                />
+                <div className="space-y-1 min-w-[110px]">
+                  <KpiRow label="Actives"        value={attrStats.active}           colorDot="#003c71" />
+                  <KpiRow label="Clôturées"      value={attrStats.cloturee}         colorDot="#94a3b8" />
+                  <KpiRow label="Employés actifs" value={attrStats.employees_actifs} colorDot="#1e6091" />
+                </div>
+              </div>
+            )}
+
+            {/* Top services + courbe */}
+            <div className="flex-1 min-w-[140px] space-y-3">
+              {attrStats && attrStats.par_service.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wide">Top services</p>
+                  {attrStats.par_service.slice(0, 5).map((r, i) => {
+                    const max = attrStats.par_service[0]?.count ?? 1;
+                    const pct = (r.count / max) * 100;
+                    const colors = ["#003c71","#1e6091","#2d9cdb","#64748b","#94a3b8"];
+                    return (
+                      <div key={r.service}>
+                        <div className="flex justify-between text-[11px] mb-0.5">
+                          <span className="text-gray-600 truncate max-w-[110px]">{r.service}</span>
+                          <span className="font-bold text-gray-700 ml-2">{r.count}</span>
+                        </div>
+                        <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                          <div className="h-full rounded-full" style={{ width:`${pct}%`, backgroundColor:colors[i] }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {attrByMonth.some(d => d.value > 0) && (
+                <div>
+                  <p className="text-[10px] text-gray-400 font-semibold mb-0.5">Attributions {filterAnnee}</p>
+                  <MiniLine data={attrByMonth} colorHex="#1e6091" />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </SCard>
+
+      </div>
+      )}
+
+      {/* ── Onglet Téléphonie ── */}
+      {onglet === "telephonie" && (<>
       {/* ── Ligne 1 : Téléphonie + Ventilation ── */}
       <div className="grid lg:grid-cols-2 gap-5">
 
@@ -631,76 +937,11 @@ export default function DashboardPage() {
         );
       })()}
 
-      {/* ── Ligne 3 : Parc Informatique + Factures ── */}
-      <div className="grid lg:grid-cols-2 gap-5">
+      </>)}
 
-        {/* ════ 3. PARC INFORMATIQUE ═══════════════════════════════════════════ */}
-        <SCard icon={<Monitor size={12} className="text-white"/>} title="Parc Informatique"
-          accent="bg-camublue-900">
-          <div className="p-4 space-y-4">
-
-            {/* 2 donuts côte à côte */}
-            <div className="flex gap-8 justify-center flex-wrap">
-              {/* État */}
-              <div className="flex flex-col items-center gap-2">
-                <DonutChart size={110} segments={donutEtat} total={stats?.total ?? 0} />
-                <div className="space-y-1 min-w-[110px]">
-                  {[
-                    { label:"Disponible",  color:"#003c71", val:stats?.disponible  ?? 0 },
-                    { label:"Attribué",    color:"#1e6091", val:stats?.attribue    ?? 0 },
-                    { label:"Maintenance", color:"#64748b", val:stats?.maintenance ?? 0 },
-                    { label:"Réformé",     color:"#94a3b8", val:stats?.reforme     ?? 0 },
-                    { label:"Hors service", color:"#cbd5e1", val:stats?.hors_service ?? 0 },
-                    { label:"Volé",        color:"#7c3aed", val:stats?.vole ?? 0 },
-                  ].map(r => (
-                    <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }}/>
-                        {r.label}
-                      </div>
-                      <span className="font-bold text-gray-700">{r.val}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Séparateur vertical */}
-              {donutType.length > 0 && <div className="hidden sm:block w-px bg-gray-100 self-stretch mx-2" />}
-
-              {/* Par type */}
-              {donutType.length > 0 && (
-                <div className="flex flex-col items-center gap-2">
-                  <DonutChart size={110} segments={donutType} total={stats?.total ?? 0} />
-                  <div className="space-y-1 min-w-[110px]">
-                    {donutType.map(r => (
-                      <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }}/>
-                          {r.label}
-                        </div>
-                        <span className="font-bold text-gray-700">{r.value}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* KPIs complémentaires */}
-            <div className="rounded-xl bg-gray-50 px-4 py-3 space-y-0">
-              <KpiRow label="Total équipements" value={stats?.total ?? 0} />
-              <KpiRow label="Taux d'attribution"
-                value={stats && stats.total > 0
-                  ? `${Math.round((stats.attribue / stats.total) * 100)}%`
-                  : "—"} />
-              <KpiRow label="En maintenance"    value={stats?.maintenance ?? 0} colorDot="#f59e0b" />
-              <KpiRow label="Réformés"          value={stats?.reforme     ?? 0} colorDot="#ef4444" />
-              <KpiRow label="Hors service"      value={stats?.hors_service ?? 0} colorDot="#6b7280" />
-              <KpiRow label="Volés"             value={stats?.vole ?? 0} colorDot="#7c3aed" />
-            </div>
-          </div>
-        </SCard>
-
+      {/* ── Onglet Factures ── */}
+      {onglet === "factures" && (
+      <div className="grid gap-5">
         {/* ════ 4. FACTURES ════════════════════════════════════════════════════ */}
         <SCard icon={<Receipt size={12} className="text-white"/>} title="Factures"
           badge={periodeLabel} accent="bg-camublue-900">
@@ -784,67 +1025,11 @@ export default function DashboardPage() {
           </div>
         </SCard>
 
-      </div>{/* fin grille ligne 3 */}
+      </div>
+      )}
 
-      {/* ── Ligne 4 : Attributions ── */}
-      {/* ════ 5. ATTRIBUTIONS ════════════════════════════════════════════════ */}
-      <SCard icon={<ClipboardList size={12} className="text-white"/>} title="Attributions"
-        badge={String(filterAnnee)} accent="bg-camublue-900">
-        <div className="p-4 space-y-4">
-
-          {/* Donut + top services */}
-          <div className="flex gap-4 items-start flex-wrap">
-            {attrStats && (
-              <div className="flex flex-col items-center gap-2 shrink-0">
-                <DonutChart size={110}
-                  segments={[
-                    { label:"Actives",   value:attrStats.active,   color:"#10b981" },
-                    { label:"Clôturées", value:attrStats.cloturee, color:"#94a3b8" },
-                  ].filter(s => s.value > 0)}
-                  total={attrStats.active + attrStats.cloturee}
-                />
-                <div className="space-y-1 min-w-[110px]">
-                  <KpiRow label="Actives"        value={attrStats.active}           colorDot="#003c71" />
-                  <KpiRow label="Clôturées"      value={attrStats.cloturee}         colorDot="#94a3b8" />
-                  <KpiRow label="Employés actifs" value={attrStats.employees_actifs} colorDot="#1e6091" />
-                </div>
-              </div>
-            )}
-
-            {/* Top services + courbe */}
-            <div className="flex-1 min-w-[140px] space-y-3">
-              {attrStats && attrStats.par_service.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wide">Top services</p>
-                  {attrStats.par_service.slice(0, 5).map((r, i) => {
-                    const max = attrStats.par_service[0]?.count ?? 1;
-                    const pct = (r.count / max) * 100;
-                    const colors = ["#003c71","#1e6091","#2d9cdb","#64748b","#94a3b8"];
-                    return (
-                      <div key={r.service}>
-                        <div className="flex justify-between text-[11px] mb-0.5">
-                          <span className="text-gray-600 truncate max-w-[110px]">{r.service}</span>
-                          <span className="font-bold text-gray-700 ml-2">{r.count}</span>
-                        </div>
-                        <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                          <div className="h-full rounded-full" style={{ width:`${pct}%`, backgroundColor:colors[i] }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {attrByMonth.some(d => d.value > 0) && (
-                <div>
-                  <p className="text-[10px] text-gray-400 font-semibold mb-0.5">Attributions {filterAnnee}</p>
-                  <MiniLine data={attrByMonth} colorHex="#1e6091" />
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </SCard>
+      {/* ── Onglet Licences ── */}
+      {onglet === "licences" && <LicencesDashboard licences={licences} />}
 
       </div>{/* fin space-y-5 */}
     </AppLayout>

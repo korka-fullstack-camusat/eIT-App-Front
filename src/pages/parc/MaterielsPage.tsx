@@ -1,8 +1,8 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { Plus, Search, Pencil, Trash2, X, Download, Upload, ChevronLeft, ChevronRight, History, Filter, AlertTriangle, FileSpreadsheet, User, FileText, CheckCircle2, Trash } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, X, Download, Upload, ChevronLeft, ChevronRight, History, Filter, AlertTriangle, FileSpreadsheet, User, FileText, CheckCircle2, Trash, Eye } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { materielService, attributionService, employeeService, templateService, ax } from "@/services/api";
+import { materielService, attributionService, employeeService, templateService, ax, ouvrirOnglet } from "@/services/api";
 import type { Materiel } from "@/types";
 import type { RapportRemplacement } from "@/services/api";
 
@@ -23,12 +23,13 @@ const STATUT_LABELS: Record<string, string> = {
 
 // Pièces jointes liées au statut du matériel
 type PieceKind = "rebut" | "perte";
-const PIECES: Record<PieceKind, { statut: string; champ: "fichier_rebut_nom" | "fichier_perte_nom"; titre: string; joindre: string }> = {
-  rebut: { statut: "HORS_SERVICE", champ: "fichier_rebut_nom", titre: "Mise au rebut",       joindre: "Joindre le fichier de mise au rebut" },
-  perte: { statut: "VOLE",         champ: "fichier_perte_nom", titre: "Certificat de perte", joindre: "Joindre le certificat de perte" },
+const PIECES: Record<PieceKind, { statuts: string[]; champ: "fichier_rebut_nom" | "fichier_perte_nom"; titre: string; joindre: string }> = {
+  rebut: { statuts: ["HORS_SERVICE", "REFORME"], champ: "fichier_rebut_nom", titre: "Mise au rebut",       joindre: "Joindre la fiche de mise au rebut signée" },
+  perte: { statuts: ["VOLE"],                    champ: "fichier_perte_nom", titre: "Certificat de perte", joindre: "Joindre le certificat de perte" },
 };
 const pieceForStatut = (statut?: string): PieceKind | null =>
-  statut === "HORS_SERVICE" ? "rebut" : statut === "VOLE" ? "perte" : null;
+  (Object.keys(PIECES) as PieceKind[]).find(k => PIECES[k].statuts.includes(statut ?? "")) ?? null;
+const estRebut = (statut?: string) => statut === "REFORME" || statut === "HORS_SERVICE";
 
 const FICHIER_ACCEPT = ".pdf,.jpg,.jpeg,.png,.doc,.docx";
 
@@ -141,6 +142,7 @@ export function MaterielsContent() {
   // fiche de décharge signée jointe à l'assignation
   const [assignDechargeFile, setAssignDechargeFile] = useState<File | null>(null);
   const [bulkDechargeFile,   setBulkDechargeFile]   = useState<File | null>(null);
+  const [genDecharge,        setGenDecharge]        = useState(true); // générer la fiche à signer
   const [fileBusy, setFileBusy] = useState(false);
 
   // modal Gérer
@@ -370,6 +372,9 @@ export function MaterielsContent() {
       commentaire:      form.commentaire?.trim() || null,
     };
     if (editing && form.statut) payload.statut = form.statut;
+    const ancienStatut = editingItem?.statut;
+    const passeEnRebut = !!editing && form.statut === "REFORME" && ancienStatut !== "REFORME";
+    const win = passeEnRebut ? ouvrirOnglet() : null;
     try {
       if (editing) await materielService.update(editing, payload);
       else         await materielService.create(payload);
@@ -382,9 +387,15 @@ export function MaterielsContent() {
         }
       }
       toast.success(editing ? "Matériel mis à jour" : "Matériel créé");
+      if (passeEnRebut && editing) {
+        // Matériel réformé → fiche de mise au rebut générée et affichée
+        await materielService.ficheRebut(editing, form.reference, win)
+          .catch(() => toast.error("Impossible de générer la fiche de mise au rebut"));
+      }
       setFormOpen(false);
       load();
     } catch (err: any) {
+      win?.close();
       toast.error(err?.response?.data?.detail ?? "Erreur lors de la sauvegarde");
     }
   };
@@ -557,6 +568,7 @@ export function MaterielsContent() {
     if (!gererItem) return;
     if (!assignForm.employee_id) { toast.error("Veuillez sélectionner un employé"); return; }
     setAssignLoading(true);
+    const win = genDecharge ? ouvrirOnglet() : null;
     try {
       const created = await attributionService.create({
         materiel_id:        gererItem.id,
@@ -580,10 +592,15 @@ export function MaterielsContent() {
       }
       setAssignDechargeFile(null);
       toast.success("Matériel assigné avec succès");
+      if (genDecharge) {
+        await attributionService.ficheDecharge([created.id], win)
+          .catch(() => { win?.close(); toast.error("Impossible de générer la fiche de décharge"); });
+      }
       setGererItem(null);
       setGererMode("menu");
       load();
     } catch (e: any) {
+      win?.close();
       toast.error(e?.response?.data?.detail ?? "Erreur lors de l'assignation");
     } finally {
       setAssignLoading(false);
@@ -616,6 +633,13 @@ export function MaterielsContent() {
       toast.error(e?.response?.data?.detail ?? "Impossible de retirer le fichier");
     } finally { setFileBusy(false); }
   };
+
+  const viewPiece = (m: Materiel, kind: PieceKind) =>
+    materielService.viewPiece(m.id, kind, m[PIECES[kind].champ] || `${kind}_${m.id}`)
+      .catch(() => toast.error("Fichier introuvable"));
+  const ficheRebut = (m: Materiel) =>
+    materielService.ficheRebut(m.id, m.reference)
+      .catch(() => toast.error("Impossible de générer la fiche de mise au rebut"));
 
   const downloadPiece = (m: Materiel, kind: PieceKind) =>
     materielService.downloadPiece(m.id, kind, m[PIECES[kind].champ] || `${kind}_${m.id}`)
@@ -703,6 +727,7 @@ export function MaterielsContent() {
     if (!bulkAssignForm.employee_id) { toast.error("Veuillez sélectionner un employé"); return; }
     if (bulkSelectedIds.size === 0)  { toast.error("Sélectionnez au moins un matériel"); return; }
     setBulkAssignLoading(true);
+    const win = genDecharge ? ouvrirOnglet() : null;
     try {
       const createdIds = await attributionService.bulkAssign({
         ...bulkAssignForm,
@@ -718,12 +743,19 @@ export function MaterielsContent() {
       }
       setBulkDechargeFile(null);
       toast.success(`${bulkSelectedIds.size} matériel(s) assigné(s) — attestation téléchargée`);
+      if (genDecharge && createdIds.length > 0) {
+        await attributionService.ficheDecharge(createdIds, win)
+          .catch(() => { win?.close(); toast.error("Impossible de générer la fiche de décharge"); });
+      } else {
+        win?.close();
+      }
       setBulkAssignOpen(false);
       setBulkSelectedIds(new Set());
       setBulkAssignForm({ employee_id: "", employee_nom: "", employee_prenom: "", employee_matricule: "", employee_service: "", employee_poste: "", date_attribution: new Date().toISOString().split("T")[0], etat_remise: "BON" });
       setBulkAssignEmpQuery("");
       load();
     } catch (e: any) {
+      win?.close();
       toast.error(e?.response?.data?.detail ?? "Erreur lors de l'assignation en masse");
     } finally { setBulkAssignLoading(false); }
   };
@@ -1230,19 +1262,29 @@ export function MaterielsContent() {
 
               {/* Pièces jointes : mise au rebut (Hors service), certificat de perte (Volé) */}
               {(Object.keys(PIECES) as PieceKind[])
-                .filter(kind => detailItem.statut === PIECES[kind].statut || detailItem[PIECES[kind].champ])
+                .filter(kind => PIECES[kind].statuts.includes(detailItem.statut) || detailItem[PIECES[kind].champ])
                 .map(kind => {
                   const nom = detailItem[PIECES[kind].champ];
                   return (
                 <div key={kind} className="py-4 space-y-2">
                   <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">{PIECES[kind].titre}</p>
+                  {kind === "rebut" && estRebut(detailItem.statut) && (
+                    <button onClick={() => ficheRebut(detailItem)}
+                      className="w-full flex items-center justify-center gap-2 p-2 rounded-xl text-xs font-semibold text-camublue-900 bg-camublue-900/5 hover:bg-camublue-900/10 transition">
+                      <FileText size={13} /> Générer la fiche de mise au rebut
+                    </button>
+                  )}
                   {nom ? (
                     <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
                       <FileText size={14} className="text-gray-500 shrink-0" />
-                      <button onClick={() => downloadPiece(detailItem, kind)}
+                      <button onClick={() => viewPiece(detailItem, kind)}
                         className="flex-1 min-w-0 text-left text-xs font-semibold text-camublue-900 hover:underline truncate"
-                        title="Télécharger">
+                        title="Afficher dans le navigateur">
                         {nom}
+                      </button>
+                      <button onClick={() => viewPiece(detailItem, kind)}
+                        className="p-1 rounded-lg text-gray-400 hover:text-camublue-900 hover:bg-gray-100 transition" title="Afficher">
+                        <Eye size={13} />
                       </button>
                       <button onClick={() => downloadPiece(detailItem, kind)}
                         className="p-1 rounded-lg text-gray-400 hover:text-camublue-900 hover:bg-gray-100 transition" title="Télécharger">
@@ -1255,7 +1297,7 @@ export function MaterielsContent() {
                         </button>
                       )}
                     </div>
-                  ) : !isViewer && detailItem.statut === PIECES[kind].statut ? (
+                  ) : !isViewer && PIECES[kind].statuts.includes(detailItem.statut) ? (
                     <label className={`flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer ${fileBusy ? "opacity-50 pointer-events-none" : ""}`}>
                       <Upload size={13} /> {PIECES[kind].joindre}
                       <input type="file" accept={FICHIER_ACCEPT} className="hidden"
@@ -1553,8 +1595,8 @@ export function MaterielsContent() {
                                 <FileText size={12} className="text-gray-400 shrink-0" />
                                 {a.fichier_decharge_nom ? (
                                   <>
-                                    <button onClick={() => attributionService.downloadDecharge(a.id, a.fichier_decharge_nom).catch(() => toast.error("Fichier introuvable"))}
-                                      className="min-w-0 truncate font-semibold text-camublue-900 hover:underline" title="Télécharger la décharge">
+                                    <button onClick={() => attributionService.viewDecharge(a.id, a.fichier_decharge_nom).catch(() => toast.error("Fichier introuvable"))}
+                                      className="min-w-0 truncate font-semibold text-camublue-900 hover:underline" title="Afficher la décharge signée">
                                       Décharge : {a.fichier_decharge_nom}
                                     </button>
                                     {!isViewer && (
@@ -1573,6 +1615,11 @@ export function MaterielsContent() {
                                 ) : (
                                   <span className="text-gray-300">Pas de fiche de décharge</span>
                                 )}
+                                <span className="text-gray-200">·</span>
+                                <button onClick={() => { const w = ouvrirOnglet(); attributionService.ficheDecharge([a.id], w).catch(() => { w?.close(); toast.error("Impossible de générer la fiche"); }); }}
+                                  className="shrink-0 text-gray-500 hover:text-camublue-900 hover:underline" title="Générer la fiche de décharge à signer">
+                                  Fiche à signer
+                                </button>
                               </div>
                             </div>
                           </div>
@@ -1853,6 +1900,11 @@ export function MaterielsContent() {
                         onChange={e => { setAssignDechargeFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
                     </label>
                   )}
+                  <label className="mt-2 flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
+                    <input type="checkbox" checked={genDecharge} onChange={e => setGenDecharge(e.target.checked)}
+                      className="rounded border-gray-300 text-camublue-900 focus:ring-camublue-900" />
+                    Générer la fiche de décharge à signer (s'ouvre dans le navigateur)
+                  </label>
                 </div>
 
                 <div className="flex gap-3 pt-1">
@@ -1992,7 +2044,7 @@ export function MaterielsContent() {
                     return (
                     <div className="mt-3">
                       <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                        {kind === "rebut" ? "Fichier de mise au rebut" : "Certificat de perte / déclaration de vol"}
+                        {kind === "rebut" ? "Fiche de mise au rebut signée" : "Certificat de perte / déclaration de vol"}
                       </label>
                       {pieceFile ? (
                         <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
@@ -2013,17 +2065,24 @@ export function MaterielsContent() {
                       {actuel && !pieceFile && (
                         <p className="mt-1 text-xs text-gray-400 truncate">Fichier actuel : {actuel}</p>
                       )}
+                      {form.statut === "REFORME" && editingItem?.statut !== "REFORME" && (
+                        <p className="mt-1.5 text-xs text-camublue-900 flex items-center gap-1">
+                          <FileText size={11} /> La fiche de mise au rebut sera générée et affichée à l'enregistrement.
+                        </p>
+                      )}
                     </div>
                     );
                   })()}
-                  {(form.statut === "EN_PANNE" || form.commentaire) && (
+                  {(form.statut === "EN_PANNE" || estRebut(form.statut) || form.commentaire) && (
                     <div className="mt-3">
                       <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                        Commentaire {form.statut === "EN_PANNE" && <span className="text-red-500">*</span>}
+                        {estRebut(form.statut) ? "Motif de la mise au rebut" : "Commentaire"} {form.statut === "EN_PANNE" && <span className="text-red-500">*</span>}
                       </label>
                       <textarea value={form.commentaire ?? ""} rows={3}
                         onChange={e => setForm((p: any) => ({ ...p, commentaire: e.target.value }))}
-                        placeholder="Décrire la panne : symptômes, diagnostic, démarches en cours…"
+                        placeholder={estRebut(form.statut)
+                          ? "Ex. : carte mère HS, réparation non rentable… (repris sur la fiche de mise au rebut)"
+                          : "Décrire la panne : symptômes, diagnostic, démarches en cours…"}
                         className="input-base resize-none" />
                     </div>
                   )}
@@ -2662,6 +2721,11 @@ export function MaterielsContent() {
                       onChange={e => { setBulkDechargeFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
                   </label>
                 )}
+                <label className="mt-2 flex items-center gap-2 text-xs text-gray-600 cursor-pointer select-none">
+                  <input type="checkbox" checked={genDecharge} onChange={e => setGenDecharge(e.target.checked)}
+                    className="rounded border-gray-300 text-camublue-900 focus:ring-camublue-900" />
+                  Générer la fiche de décharge à signer (s'ouvre dans le navigateur)
+                </label>
               </div>
 
               {/* Sélection matériels */}

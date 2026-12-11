@@ -61,11 +61,52 @@ const downloadFile = async (url: string, filename: string) => {
   document.body.removeChild(link); URL.revokeObjectURL(blobUrl);
 };
 
+// Affiche un fichier dans un nouvel onglet du navigateur (PDF, image) ;
+// les autres formats (Word…) sont téléchargés. `win` : onglet ouvert à l'avance
+// (au moment du clic) pour ne pas être bloqué par le navigateur.
+const VIEWABLE = /^(application\/pdf|image\/|text\/plain)/;
+export const ouvrirOnglet = () => {
+  const w = window.open("", "_blank");
+  if (w) w.document.write("<p style='font-family:sans-serif;color:#64748b;padding:2rem'>Chargement du document…</p>");
+  return w;
+};
+export const openBlob = (blob: Blob, filename: string, win?: Window | null) => {
+  const url = URL.createObjectURL(blob);
+  if (VIEWABLE.test(blob.type)) {
+    const w = win && !win.closed ? win : window.open("", "_blank");
+    if (w) {
+      w.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+      return;
+    }
+  } else if (win && !win.closed) {
+    win.close();
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link); link.click();
+  document.body.removeChild(link); URL.revokeObjectURL(url);
+};
+const viewFile = async (url: string, filename: string, dejaOuvert?: Window | null) => {
+  const win = dejaOuvert ?? ouvrirOnglet();
+  try {
+    const resp = await ax.get(url, { responseType: "blob" });
+    openBlob(resp.data, filename, win);
+  } catch (e) {
+    win?.close();
+    throw e;
+  }
+};
+
 // ── Matériels ─────────────────────────────────────────────────────────────────
 export const materielService = {
   // kind : "rebut" (Hors service) | "perte" (certificat de perte, Volé)
   uploadPiece:   (id: number, kind: "rebut" | "perte", file: File) => uploadFile<Materiel>(`/materiels/${id}/fichier-${kind}`, file),
   downloadPiece: (id: number, kind: "rebut" | "perte", filename: string) => downloadFile(`/materiels/${id}/fichier-${kind}`, filename),
+  viewPiece:     (id: number, kind: "rebut" | "perte", filename: string) => viewFile(`/materiels/${id}/fichier-${kind}?inline=true`, filename),
+  ficheRebut:    (id: number, ref?: string | null, win?: Window | null) =>
+    viewFile(`/materiels/${id}/fiche-rebut`, `fiche_rebut_${ref || id}.pdf`, win),
   deletePiece:   (id: number, kind: "rebut" | "perte") => ax.delete<Materiel>(`/materiels/${id}/fichier-${kind}`).then(r => r.data),
   getAll:   (params?: { statut?: string; type_materiel?: string; etat?: string; projet?: string; assigne?: string; search?: string }) => ax.get<Materiel[]>("/materiels/", { params }).then(r => r.data),
   get:      (id: number)    => ax.get<Materiel>(`/materiels/${id}`).then(r => r.data),
@@ -133,6 +174,12 @@ export const materielService = {
 export const attributionService = {
   uploadDecharge:   (id: number, file: File) => uploadFile<Attribution>(`/attributions/${id}/fichier-decharge`, file),
   downloadDecharge: (id: number, filename: string) => downloadFile(`/attributions/${id}/fichier-decharge`, filename),
+  viewDecharge:     (id: number, filename: string) => viewFile(`/attributions/${id}/fichier-decharge?inline=true`, filename),
+  // Fiche de décharge à signer (un PDF pour tous les matériels remis à l'employé)
+  ficheDecharge: async (attributionIds: number[], win?: Window | null) => {
+    const resp = await ax.post("/attributions/decharge", { attribution_ids: attributionIds }, { responseType: "blob" });
+    openBlob(resp.data, "fiche_decharge.pdf", win);
+  },
   deleteDecharge:   (id: number) => ax.delete<Attribution>(`/attributions/${id}/fichier-decharge`).then(r => r.data),
   getAll:         (params?: { employee_id?: number; statut?: string }) =>
     ax.get<Attribution[]>("/attributions/", { params }).then(r => r.data),
