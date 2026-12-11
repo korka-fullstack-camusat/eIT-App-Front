@@ -1,131 +1,36 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Phone, Monitor, Receipt, ClipboardList, Wallet,
-  TrendingUp, TrendingDown, MapPin, Smartphone, KeyRound, AlertTriangle, ArrowRight,
+  Phone, Monitor, Receipt, KeyRound, ArrowRight, ArrowUpRight, ArrowDownRight,
+  Package, UserCheck, CheckCircle2, Wrench, Smartphone, RadioTower, Car, Wallet,
+  FileText, Calculator, Activity, ShieldCheck, Clock, AlertTriangle,
 } from "lucide-react";
 import AppLayout from "@/components/layout/AppLayout";
 import { useAuth } from "@/contexts/AuthContext";
 import { materielService, simService, attributionService, factureService, siteService, ax } from "@/services/api";
-import type { FactureTelecom, NumeroSIM, Materiel, Attribution, SiteGSM } from "@/types";
+import type { FactureTelecom, NumeroSIM, Attribution, SiteGSM } from "@/types";
 
-interface Stats     { total: number; disponible: number; attribue: number; maintenance: number; reforme: number; hors_service?: number; vole?: number; }
+// ══ Types & constantes ════════════════════════════════════════════════════════
+interface Stats {
+  total: number; disponible: number; attribue: number; maintenance: number; reforme: number;
+  en_panne?: number; hors_service?: number; vole?: number;
+}
 interface TypeRow   { type: string; count: number; }
 interface AttrStats { active: number; cloturee: number; employees_actifs: number; par_service: { service: string; count: number }[]; }
+type Evolution = { mois: number; annee: number; total: number; nombre_numeros: number; ecart: number | null; ecart_pct: number | null };
 
-const MOIS_LABELS = ["","Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
-const MOIS_COURTS = ["","Jan","Fév","Mar","Avr","Mai","Juin","Juil","Aoû","Sep","Oct","Nov","Déc"];
+const MOIS        = ["", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+const MOIS_COURTS = ["", "J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
 const TYPE_LABELS: Record<string, string> = {
-  ORDINATEUR_PORTABLE:"PC Portable", ORDINATEUR_FIXE:"PC Bureau", ECRAN:"Écran",
-  SOURIS:"Souris", CLAVIER:"Clavier", TELEPHONE:"Téléphone", IMPRIMANTE:"Imprimante",
-  SWITCH:"Switch", ROUTEUR:"Routeur", ONDULEUR:"Onduleur", TABLETTE:"Tablette",
-  AP:"AP", SERVEUR:"Serveur", PARE_FEU:"Pare-feu", CASQUE:"Casque", AUTRE:"Autre",
+  ORDINATEUR_PORTABLE: "PC portable", ORDINATEUR_FIXE: "PC bureau", ECRAN: "Écran",
+  SOURIS: "Souris", CLAVIER: "Clavier", TELEPHONE: "Téléphone", IMPRIMANTE: "Imprimante",
+  SWITCH: "Switch", ROUTEUR: "Routeur", ONDULEUR: "Onduleur", TABLETTE: "Tablette",
+  AP: "Point d'accès", SERVEUR: "Serveur", PARE_FEU: "Pare-feu", CASQUE: "Casque", AUTRE: "Autre",
 };
 
-// ── Donut SVG ─────────────────────────────────────────────────────────────────
-function DonutChart({ segments, total, size = 160 }: {
-  segments: { label: string; value: number; color: string }[];
-  total: number;
-  size?: number;
-}) {
-  const R = 44, C = 2 * Math.PI * R;
-  let cumul = 0;
-  const arcs = segments.map(s => {
-    const len = total > 0 ? (s.value / total) * C : 0;
-    const arc = { ...s, dasharray: `${len} ${C - len}`, dashoffset: C / 4 - cumul };
-    cumul += len;
-    return arc;
-  });
-  return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg viewBox="0 0 120 120" width={size} height={size}>
-        <circle cx="60" cy="60" r={R} fill="none" stroke="#f3f4f6" strokeWidth="14" />
-        {arcs.map(a => (
-          <circle key={a.label} cx="60" cy="60" r={R} fill="none"
-            stroke={a.color} strokeWidth="14"
-            strokeDasharray={a.dasharray} strokeDashoffset={a.dashoffset} />
-        ))}
-      </svg>
-      <div className="absolute text-center pointer-events-none">
-        <p className="text-2xl font-black text-gray-800 leading-none">{total}</p>
-        <p className="text-[10px] text-gray-400 mt-0.5">total</p>
-      </div>
-    </div>
-  );
-}
+const BRAND = "#003c71";
 
-// ── Courbe mini ───────────────────────────────────────────────────────────────
-function MiniLine({ data, colorHex }: { data: { label: string; value: number }[]; colorHex: string }) {
-  const W = 300, H = 60, padX = 4, padY = 6;
-  const max = Math.max(1, ...data.map(d => d.value));
-  const pts = data.map((d, i) => ({
-    x: padX + (i / Math.max(1, data.length - 1)) * (W - padX * 2),
-    y: padY + (1 - d.value / max) * (H - padY * 2),
-  }));
-  const path = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-  const area = `${path} L ${pts[pts.length-1]?.x ?? padX} ${H - padY} L ${pts[0]?.x ?? padX} ${H - padY} Z`;
-  const gradId = `mg${colorHex.replace("#", "")}`;
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-12" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={colorHex} stopOpacity="0.18" />
-          <stop offset="100%" stopColor={colorHex} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={area} fill={`url(#${gradId})`} />
-      <path d={path} fill="none" stroke={colorHex} strokeWidth="2" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-// ── KPI inline ────────────────────────────────────────────────────────────────
-function KpiRow({ label, value, sub, colorDot }: { label: string; value: string | number; sub?: string; colorDot?: string }) {
-  return (
-    <div className="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0">
-      <div className="flex items-center gap-2">
-        {colorDot && <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: colorDot }} />}
-        <span className="text-xs text-gray-600">{label}</span>
-      </div>
-      <div className="text-right">
-        <span className="text-xs font-bold text-gray-800">{value}</span>
-        {sub && <span className="text-[10px] text-gray-400 ml-1">{sub}</span>}
-      </div>
-    </div>
-  );
-}
-
-// ── Badge tendance ─────────────────────────────────────────────────────────────
-function Trend({ pct }: { pct: number | null }) {
-  if (pct == null) return null;
-  if (pct === 0) return <span className="text-[10px] text-gray-400 font-semibold">=</span>;
-  return (
-    <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold ${pct > 0 ? "text-red-500" : "text-emerald-600"}`}>
-      {pct > 0 ? <TrendingUp size={9}/> : <TrendingDown size={9}/>}
-      {pct > 0 ? "+" : ""}{pct.toFixed(1)}%
-    </span>
-  );
-}
-
-// ── Carte de section ──────────────────────────────────────────────────────────
-function SCard({ icon, title, badge, accent, children, flex }: {
-  icon: React.ReactNode; title: string; badge?: string;
-  accent: string; children: React.ReactNode; flex?: boolean;
-}) {
-  return (
-    <div className={`bg-white rounded-2xl border border-gray-100 shadow-card overflow-hidden ${flex ? "flex flex-col" : ""}`}>
-      <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-gray-100 shrink-0">
-        <span className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${accent}`}>{icon}</span>
-        <span className="font-bold text-camublue-900 text-sm">{title}</span>
-        {badge && <span className="ml-auto text-[11px] text-gray-400 font-medium bg-gray-50 px-2 py-0.5 rounded-lg">{badge}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-// ── Onglets ───────────────────────────────────────────────────────────────────
 type Onglet = "parc" | "telephonie" | "factures" | "licences";
 const ONGLETS: { id: Onglet; label: string; icon: typeof Monitor }[] = [
   { id: "parc",       label: "Parc informatique", icon: Monitor },
@@ -134,12 +39,168 @@ const ONGLETS: { id: Onglet; label: string; icon: typeof Monitor }[] = [
   { id: "licences",   label: "Licences",          icon: KeyRound },
 ];
 
-// ── Licences (résumé des échéances) ───────────────────────────────────────────
+// ══ Formatage ═════════════════════════════════════════════════════════════════
+const nombre  = (n: number) => Math.round(n).toLocaleString("fr-FR");
+const compact = (n: number) =>
+  n >= 1e6 ? `${(n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} M`
+  : n >= 1e4 ? `${Math.round(n / 1e3)} k`
+  : nombre(n);
+const pourcent = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);
+
+// ══ Composants de base ════════════════════════════════════════════════════════
+function Kpi({ label, value, unit, sub, icon: Icon, tone = "brand" }: {
+  label: string; value: React.ReactNode; unit?: string; sub?: React.ReactNode;
+  icon: typeof Monitor; tone?: "brand" | "green" | "amber" | "red" | "violet";
+}) {
+  const tones = {
+    brand:  "bg-camublue-900/5 text-camublue-900",
+    green:  "bg-emerald-50 text-emerald-600",
+    amber:  "bg-amber-50 text-amber-600",
+    red:    "bg-red-50 text-red-600",
+    violet: "bg-violet-50 text-violet-600",
+  };
+  return (
+    <div className="rounded-2xl bg-white border border-gray-100 p-5">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[13px] font-medium text-gray-500">{label}</p>
+        <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${tones[tone]}`}>
+          <Icon size={16} />
+        </span>
+      </div>
+      <p className="mt-2 text-[28px] leading-none font-semibold tracking-tight text-gray-900 tabular-nums">
+        {value}{unit && <span className="ml-1 text-sm font-medium text-gray-400">{unit}</span>}
+      </p>
+      {sub && <div className="mt-2 text-xs text-gray-400">{sub}</div>}
+    </div>
+  );
+}
+
+function Card({ title, hint, action, children, className = "" }: {
+  title: string; hint?: string; action?: React.ReactNode; children: React.ReactNode; className?: string;
+}) {
+  return (
+    <section className={`rounded-2xl bg-white border border-gray-100 p-5 ${className}`}>
+      <header className="flex items-center justify-between gap-3 mb-5">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <h2 className="text-[15px] font-semibold text-gray-900 truncate">{title}</h2>
+          {hint && <span className="text-xs text-gray-400 shrink-0">{hint}</span>}
+        </div>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Vide({ children }: { children: React.ReactNode }) {
+  return <p className="text-sm text-gray-400 text-center py-10">{children}</p>;
+}
+
+function Tendance({ pct, inverse = true }: { pct: number | null | undefined; inverse?: boolean }) {
+  if (pct == null) return null;
+  if (Math.abs(pct) < 0.05) return <span className="text-gray-400">stable</span>;
+  const hausse = pct > 0;
+  const mauvais = inverse ? hausse : !hausse; // pour un coût, la hausse est défavorable
+  const Icon = hausse ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className={`inline-flex items-center gap-0.5 font-medium ${mauvais ? "text-red-500" : "text-emerald-600"}`}>
+      <Icon size={13} />{hausse ? "+" : ""}{pct.toFixed(1)} %
+    </span>
+  );
+}
+
+/** Barre empilée fine + légende en liste */
+function Repartition({ items, total, format = nombre }: {
+  items: { label: string; value: number; color: string; extra?: React.ReactNode }[];
+  total: number; format?: (n: number) => string;
+}) {
+  const visibles = items.filter(i => i.value > 0);
+  if (total <= 0 || visibles.length === 0) return <Vide>Aucune donnée</Vide>;
+  return (
+    <div>
+      <div className="flex h-2.5 rounded-full overflow-hidden bg-gray-100 gap-0.5">
+        {visibles.map(i => (
+          <div key={i.label} style={{ width: `${(i.value / total) * 100}%`, backgroundColor: i.color }} title={`${i.label} : ${format(i.value)}`} />
+        ))}
+      </div>
+      <ul className="mt-5 space-y-3">
+        {visibles.map(i => (
+          <li key={i.label} className="flex items-center gap-3 text-sm">
+            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: i.color }} />
+            <span className="text-gray-600 flex-1 min-w-0 truncate">{i.label}</span>
+            {i.extra && <span className="text-xs text-gray-400 shrink-0">{i.extra}</span>}
+            <span className="font-semibold text-gray-900 tabular-nums">{format(i.value)}</span>
+            <span className="w-10 text-right text-xs text-gray-400 tabular-nums">{pourcent(i.value, total)} %</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Classement horizontal */
+function Classement({ items, format = nombre, max = 6 }: {
+  items: { label: string; value: number }[]; format?: (n: number) => string; max?: number;
+}) {
+  const top = items.filter(i => i.value > 0).slice(0, max);
+  if (top.length === 0) return <Vide>Aucune donnée</Vide>;
+  const plusGrand = Math.max(...top.map(i => i.value));
+  return (
+    <ul className="space-y-3.5">
+      {top.map(i => (
+        <li key={i.label}>
+          <div className="flex justify-between gap-3 text-sm mb-1.5">
+            <span className="text-gray-600 truncate">{i.label}</span>
+            <span className="font-semibold text-gray-900 tabular-nums">{format(i.value)}</span>
+          </div>
+          <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
+            <div className="h-full rounded-full bg-camublue-900" style={{ width: `${(i.value / plusGrand) * 100}%` }} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Histogramme sur 12 mois */
+function Histogramme({ valeurs, moisActif = 0, format = nombre }: {
+  valeurs: number[]; moisActif?: number; format?: (n: number) => string;
+}) {
+  const max = Math.max(0, ...valeurs);
+  if (max <= 0) return <Vide>Aucune donnée sur l'année</Vide>;
+  return (
+    <div className="flex items-end gap-1.5 h-44">
+      {valeurs.map((v, i) => {
+        const m = i + 1;
+        const actif = moisActif === 0 || moisActif === m;
+        return (
+          <div key={m} className="flex-1 h-full flex flex-col items-center justify-end gap-2 group">
+            <span className="text-[10px] font-medium text-gray-500 tabular-nums opacity-0 group-hover:opacity-100 transition whitespace-nowrap">
+              {v > 0 ? format(v) : ""}
+            </span>
+            <div className="w-full flex-1 flex items-end justify-center">
+              <div className="w-full max-w-[36px] rounded-md transition-all"
+                title={`${MOIS[m]} : ${format(v)}`}
+                style={{
+                  height: v > 0 ? `${Math.max(4, (v / max) * 100)}%` : "3px",
+                  backgroundColor: v > 0 ? BRAND : "#e5e7eb",
+                  opacity: actif ? 1 : 0.25,
+                }} />
+            </div>
+            <span className={`text-[11px] ${moisActif === m ? "font-semibold text-gray-900" : "text-gray-400"}`}>{MOIS_COURTS[m]}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ══ Licences ══════════════════════════════════════════════════════════════════
 const LICENCE_SOURCES = [
-  { id: "kaspersky", label: "Kaspersky",       color: "#003c71" },
-  { id: "m365",      label: "Microsoft 365",   color: "#1e6091" },
-  { id: "adobe",     label: "Adobe",           color: "#2d9cdb" },
-  { id: "powerbi",   label: "Power BI",        color: "#64748b" },
+  { id: "kaspersky", label: "Kaspersky",     color: "#003c71" },
+  { id: "m365",      label: "Microsoft 365", color: "#2563eb" },
+  { id: "adobe",     label: "Adobe",         color: "#dc2626" },
+  { id: "powerbi",   label: "Power BI",      color: "#f59e0b" },
 ] as const;
 type LicencesData = Record<(typeof LICENCE_SOURCES)[number]["id"], any[]>;
 
@@ -155,14 +216,14 @@ const joursRestants = (d: string) => Math.ceil((new Date(d).getTime() - Date.now
 function resumeLicences(data: LicencesData) {
   const lignes = LICENCE_SOURCES.map(src => {
     const items = data[src.id] ?? [];
-    let actives = 0, bientot = 0, expirees = 0, sansDate = 0;
+    let actives = 0, bientot = 0, expirees = 0;
     items.forEach(it => {
       const e = echeance(it);
-      if (!e) { sansDate++; return; }
+      if (!e) return;
       const j = joursRestants(e);
       if (j < 0) expirees++; else if (j <= 90) bientot++; else actives++;
     });
-    return { ...src, total: items.length, actives, bientot, expirees, sansDate };
+    return { ...src, total: items.length, actives, bientot, expirees };
   });
   const prochaines = LICENCE_SOURCES.flatMap(src => (data[src.id] ?? []).map(it => ({
     source: src.label, color: src.color,
@@ -175,95 +236,77 @@ function resumeLicences(data: LicencesData) {
   return { lignes, prochaines, alertes };
 }
 
-function LicencesDashboard({ licences }: { licences: LicencesData | null }) {
-  if (!licences) return <p className="text-gray-400 text-sm text-center py-10">Chargement…</p>;
+function OngletLicences({ licences }: { licences: LicencesData | null }) {
+  if (!licences) return <Vide>Chargement…</Vide>;
   const { lignes, prochaines } = resumeLicences(licences);
-  const tot = lignes.reduce((a, l) => ({
-    total: a.total + l.total, actives: a.actives + l.actives,
-    bientot: a.bientot + l.bientot, expirees: a.expirees + l.expirees,
+  const t = lignes.reduce((a, l) => ({
+    total: a.total + l.total, actives: a.actives + l.actives, bientot: a.bientot + l.bientot, expirees: a.expirees + l.expirees,
   }), { total: 0, actives: 0, bientot: 0, expirees: 0 });
-  const kpis = [
-    { label: "Licences suivies",          value: tot.total,    cls: "text-camublue-900" },
-    { label: "Actives (> 3 mois)",        value: tot.actives,  cls: "text-emerald-600" },
-    { label: "Expirent sous 3 mois",      value: tot.bientot,  cls: "text-orange-500" },
-    { label: "Expirées",                  value: tot.expirees, cls: "text-red-600" },
-  ];
+
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {kpis.map(k => (
-          <div key={k.label} className="bg-white rounded-2xl border border-gray-100 shadow-card px-5 py-4">
-            <p className="text-[11px] text-gray-400 font-semibold uppercase tracking-wide">{k.label}</p>
-            <p className={`mt-1 text-2xl font-bold ${k.cls}`}>{k.value}</p>
-          </div>
-        ))}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+        <Kpi label="Licences suivies"     value={t.total}    icon={KeyRound} />
+        <Kpi label="À jour"               value={t.actives}  icon={ShieldCheck}   tone="green" />
+        <Kpi label="Expirent sous 3 mois" value={t.bientot}  icon={Clock}         tone="amber" />
+        <Kpi label="Expirées"             value={t.expirees} icon={AlertTriangle} tone="red" />
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-5 items-start">
-        <SCard icon={<KeyRound size={12} className="text-white"/>} title="Par éditeur" accent="bg-camublue-900">
-          <div className="p-4 space-y-3">
+      <div className="grid lg:grid-cols-5 gap-5 items-start">
+        <Card title="Par éditeur" className="lg:col-span-2">
+          <ul className="space-y-5">
             {lignes.map(l => (
-              <div key={l.id}>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-gray-700 flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: l.color }} />{l.label}
+              <li key={l.id}>
+                <div className="flex items-center justify-between text-sm mb-2">
+                  <span className="flex items-center gap-2 font-medium text-gray-700">
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: l.color }} />{l.label}
                   </span>
-                  <span className="text-gray-500">
-                    <strong className="text-gray-800">{l.total}</strong> au total
-                    {l.bientot > 0 && <> · <span className="text-orange-500 font-semibold">{l.bientot} bientôt</span></>}
-                    {l.expirees > 0 && <> · <span className="text-red-600 font-semibold">{l.expirees} expirée{l.expirees > 1 ? "s" : ""}</span></>}
-                  </span>
+                  <span className="font-semibold text-gray-900 tabular-nums">{l.total}</span>
                 </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden flex">
+                <div className="flex h-1.5 rounded-full overflow-hidden bg-gray-100 gap-0.5">
                   {l.total > 0 && <>
-                    <div className="h-full bg-emerald-500" style={{ width: `${(l.actives / l.total) * 100}%` }} />
-                    <div className="h-full bg-orange-400" style={{ width: `${(l.bientot / l.total) * 100}%` }} />
-                    <div className="h-full bg-red-500"    style={{ width: `${(l.expirees / l.total) * 100}%` }} />
+                    <div className="bg-emerald-500" style={{ width: `${(l.actives / l.total) * 100}%` }} />
+                    <div className="bg-amber-400"   style={{ width: `${(l.bientot / l.total) * 100}%` }} />
+                    <div className="bg-red-500"     style={{ width: `${(l.expirees / l.total) * 100}%` }} />
                   </>}
                 </div>
-              </div>
+              </li>
             ))}
-            <div className="flex gap-4 pt-1 text-[11px] text-gray-500">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" />Active</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-400" />Expire sous 3 mois</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Expirée</span>
-            </div>
+          </ul>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-6 text-xs text-gray-400">
+            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" />À jour</span>
+            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-400" />Sous 3 mois</span>
+            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-red-500" />Expirée</span>
           </div>
-        </SCard>
+        </Card>
 
-        <SCard icon={<AlertTriangle size={12} className="text-white"/>} title="Échéances à traiter"
-          badge={`${prochaines.length}`} accent={prochaines.length ? "bg-orange-500" : "bg-camublue-900"}>
-          <div className="p-2">
-            {prochaines.length === 0 ? (
-              <p className="text-gray-400 text-xs text-center py-6">Aucune licence n'expire dans les 3 prochains mois</p>
-            ) : (
-              <ul className="divide-y divide-gray-50 max-h-[340px] overflow-y-auto">
-                {prochaines.map((p, i) => {
-                  const j = joursRestants(p.exp);
-                  return (
-                    <li key={i} className="flex items-center gap-3 px-3 py-2.5">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-semibold text-gray-800 truncate">{p.nom}</p>
-                        <p className="text-[11px] text-gray-400 truncate">{p.source}{p.detail ? ` · ${p.detail}` : ""}</p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className={`text-xs font-bold ${j < 0 ? "text-red-600" : "text-orange-500"}`}>
-                          {j < 0 ? "Expirée" : `J−${j}`}
-                        </p>
-                        <p className="text-[11px] text-gray-400">{new Date(p.exp).toLocaleDateString("fr-FR")}</p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            <Link to="/licences"
-              className="mt-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold text-camublue-900 hover:bg-gray-50 rounded-xl transition">
-              Gérer les licences <ArrowRight size={13} />
-            </Link>
-          </div>
-        </SCard>
+        <Card title="Échéances à traiter" hint={prochaines.length ? `${prochaines.length}` : undefined} className="lg:col-span-3"
+          action={<Link to="/licences" className="text-xs font-medium text-camublue-900 hover:underline flex items-center gap-1">Gérer <ArrowRight size={12} /></Link>}>
+          {prochaines.length === 0 ? (
+            <Vide>Aucune licence n'expire dans les 3 prochains mois</Vide>
+          ) : (
+            <ul className="-mx-2 max-h-[360px] overflow-y-auto">
+              {prochaines.map((p, i) => {
+                const j = joursRestants(p.exp);
+                return (
+                  <li key={i} className="flex items-center gap-3 px-2 py-3 rounded-xl hover:bg-gray-50">
+                    <span className="w-1 self-stretch rounded-full shrink-0" style={{ backgroundColor: p.color }} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-gray-900 truncate">{p.nom}</p>
+                      <p className="text-xs text-gray-400 truncate">{p.source}{p.detail ? ` · ${p.detail}` : ""}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full ${j < 0 ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-600"}`}>
+                        {j < 0 ? "Expirée" : `J-${j}`}
+                      </span>
+                      <p className="text-xs text-gray-400 mt-1">{new Date(p.exp).toLocaleDateString("fr-FR")}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
       </div>
     </div>
   );
@@ -275,39 +318,35 @@ export default function DashboardPage() {
   const [filterAnnee, setFilterAnnee] = useState(new Date().getFullYear());
   const [filterMois,  setFilterMois]  = useState(0);
 
-  const [stats,      setStats]      = useState<Stats | null>(null);
-  const [byType,     setByType]     = useState<TypeRow[]>([]);
-  const [attrStats,  setAttrStats]  = useState<AttrStats | null>(null);
-  const [sims,       setSims]       = useState<NumeroSIM[]>([]);
-  const [factures,   setFactures]   = useState<FactureTelecom[]>([]);
-  const [factLoading, setFactLoading] = useState(true);
-  const [materiels,   setMateriels]   = useState<Materiel[]>([]);
-  const [attributions,setAttributions] = useState<Attribution[]>([]);
-  const [sitesRMS,   setSitesRMS]   = useState<SiteGSM[]>([]);
-  const [sitesEvolution, setSitesEvolution] = useState<{
-    mois: number; annee: number; total: number; nombre_numeros: number;
-    ecart: number | null; ecart_pct: number | null;
-  }[]>([]);
-  const [simsCoutEvolution,      setSimsCoutEvolution]      = useState<typeof sitesEvolution>([]);
-  const [vehiculesCoutEvolution, setVehiculesCoutEvolution] = useState<typeof sitesEvolution>([]);
+  const [stats,        setStats]        = useState<Stats | null>(null);
+  const [byType,       setByType]       = useState<TypeRow[]>([]);
+  const [attrStats,    setAttrStats]    = useState<AttrStats | null>(null);
+  const [attributions, setAttributions] = useState<Attribution[]>([]);
+  const [sims,         setSims]         = useState<NumeroSIM[]>([]);
+  const [sitesRMS,     setSitesRMS]     = useState<SiteGSM[]>([]);
+  const [factures,     setFactures]     = useState<FactureTelecom[]>([]);
+  const [factLoading,  setFactLoading]  = useState(true);
+  const [evolRms,      setEvolRms]      = useState<Evolution[]>([]);
+  const [evolSims,     setEvolSims]     = useState<Evolution[]>([]);
+  const [evolVeh,      setEvolVeh]      = useState<Evolution[]>([]);
+  const [licences,     setLicences]     = useState<LicencesData | null>(null);
+
   const [onglet, setOngletState] = useState<Onglet>(() => {
     const o = localStorage.getItem("dashboard_onglet") as Onglet | null;
     return o && ONGLETS.some(x => x.id === o) ? o : "parc";
   });
   const setOnglet = (o: Onglet) => { setOngletState(o); localStorage.setItem("dashboard_onglet", o); };
-  const [licences, setLicences] = useState<LicencesData | null>(null);
 
   useEffect(() => {
     materielService.stats().then(setStats).catch(() => {});
     materielService.statsByType().then(setByType).catch(() => {});
-    materielService.getAll().then(setMateriels).catch(() => {});
     attributionService.stats().then(setAttrStats).catch(() => {});
     attributionService.getAll().then(setAttributions).catch(() => {});
     simService.getAll().then(setSims).catch(() => {});
     siteService.getAll().then(setSitesRMS).catch(() => {});
-    siteService.statsEvolution().then(setSitesEvolution).catch(() => {});
-    simService.statsEvolution("EMPLOYE").then(setSimsCoutEvolution).catch(() => {});
-    simService.statsEvolution("M2M_VEHICULE").then(setVehiculesCoutEvolution).catch(() => {});
+    siteService.statsEvolution().then(setEvolRms).catch(() => {});
+    simService.statsEvolution("EMPLOYE").then(setEvolSims).catch(() => {});
+    simService.statsEvolution("M2M_VEHICULE").then(setEvolVeh).catch(() => {});
     Promise.all(LICENCE_SOURCES.map(src => ax.get<any[]>(`/licences/${src.id}`).then(r => r.data).catch(() => [])))
       .then(lists => setLicences(Object.fromEntries(LICENCE_SOURCES.map((src, i) => [src.id, lists[i]])) as LicencesData));
   }, []);
@@ -319,719 +358,294 @@ export default function DashboardPage() {
       .then(setFactures).catch(() => {}).finally(() => setFactLoading(false));
   }, [filterAnnee]);
 
-  // ── Années disponibles ─────────────────────────────────────────────────────
-  const availableYears = Array.from(new Set([
-    ...simsCoutEvolution.map(p => p.annee),
-    ...sitesEvolution.map(p => p.annee),
-    new Date().getFullYear(),
+  // ── Période ────────────────────────────────────────────────────────────────
+  const annees = Array.from(new Set([
+    ...evolSims.map(p => p.annee), ...evolRms.map(p => p.annee), new Date().getFullYear(),
   ])).sort((a, b) => b - a);
+  const moisDisponibles = Array.from(new Set([
+    ...evolSims, ...evolRms, ...evolVeh,
+  ].filter(p => p.annee === filterAnnee).map(p => p.mois).concat(factures.map(f => f.mois)))).sort((a, b) => a - b);
+  const periode = filterMois > 0 ? `${MOIS[filterMois]} ${filterAnnee}` : `${filterAnnee}`;
+  const dansPeriode = (p: { annee: number; mois: number }) => p.annee === filterAnnee && (filterMois === 0 || p.mois === filterMois);
+  const parMois = (arr: Evolution[]) => Array.from({ length: 12 }, (_, i) =>
+    arr.filter(p => p.annee === filterAnnee && p.mois === i + 1).reduce((s, p) => s + p.total, 0));
+  const derniere = (arr: Evolution[]) => [...arr].filter(p => p.annee === filterAnnee).sort((a, b) => b.mois - a.mois)[0];
 
-  // ── Mois avec données ──────────────────────────────────────────────────────
-  const availableMonths = Array.from(new Set([
-    ...simsCoutEvolution.filter(p => p.annee === filterAnnee).map(p => p.mois),
-    ...sitesEvolution.filter(p => p.annee === filterAnnee).map(p => p.mois),
-    ...vehiculesCoutEvolution.filter(p => p.annee === filterAnnee).map(p => p.mois),
-    ...factures.map(f => f.mois),
-  ])).sort((a, b) => a - b);
+  // ── Parc ───────────────────────────────────────────────────────────────────
+  const total = stats?.total ?? 0;
+  const aTraiter = (stats?.maintenance ?? 0) + (stats?.en_panne ?? 0);
+  const etatParc = stats ? [
+    { label: "Attribué",     value: stats.attribue,          color: BRAND },
+    { label: "Disponible",   value: stats.disponible,        color: "#10b981" },
+    { label: "Maintenance",  value: stats.maintenance,       color: "#f59e0b" },
+    { label: "En panne",     value: stats.en_panne ?? 0,     color: "#f97316" },
+    { label: "Réformé",      value: stats.reforme,           color: "#94a3b8" },
+    { label: "Hors service", value: stats.hors_service ?? 0, color: "#64748b" },
+    { label: "Volé",         value: stats.vole ?? 0,         color: "#8b5cf6" },
+  ] : [];
+  const attributionsParMois = useMemo(() => Array.from({ length: 12 }, (_, i) =>
+    attributions.filter(a => {
+      if (!a.date_attribution) return false;
+      const d = new Date(a.date_attribution);
+      return d.getFullYear() === filterAnnee && d.getMonth() === i;
+    }).length), [attributions, filterAnnee]);
 
-  const periodeLabel = filterMois > 0
-    ? `${MOIS_LABELS[filterMois]} ${filterAnnee}`
-    : `${filterAnnee}`;
-
-  // ── Factures ───────────────────────────────────────────────────────────────
-  const filteredFactures = factures.filter(f => filterMois === 0 || f.mois === filterMois);
-  const factureTotal = (f: FactureTelecom) => f.solde_facture != null ? parseFloat(f.solde_facture) : 0;
-  const totalFactures  = filteredFactures.reduce((s, f) => s + factureTotal(f), 0);
-  const nbFactures     = filteredFactures.length;
-  const moyenneFacture = nbFactures > 0 ? totalFactures / nbFactures : 0;
-
-  const sortedFact = [...filteredFactures].sort((a, b) =>
-    a.annee !== b.annee ? a.annee - b.annee : a.mois - b.mois);
-  const dernierEcartPct = sortedFact[sortedFact.length - 1]?.ecart_pct ?? null;
-
-  const monthlyFact = Array.from({ length: 12 }, (_, i) => {
-    const m = i + 1;
-    const f = factures.find(x => x.mois === m);
-    return { label: MOIS_COURTS[m], value: f ? factureTotal(f) : 0 };
-  });
-
-  // ── SIM ────────────────────────────────────────────────────────────────────
-  const simByStatut    = new Map<string, number>();
-  const simByCategorie = new Map<string, number>();
-  sims.forEach(s => {
-    simByStatut.set(s.statut, (simByStatut.get(s.statut) ?? 0) + 1);
-    simByCategorie.set(s.categorie, (simByCategorie.get(s.categorie) ?? 0) + 1);
-  });
-  const simActives   = simByStatut.get("ACTIVE") ?? 0;
-  const simInactives = (simByStatut.get("INACTIVE") ?? 0) + (simByStatut.get("SUSPENDUE") ?? 0);
-
-  // ── Sites RMS ──────────────────────────────────────────────────────────────
+  // ── Téléphonie ─────────────────────────────────────────────────────────────
+  const simsEmp  = sims.filter(s => s.categorie === "EMPLOYE");
+  const simsVeh  = sims.filter(s => s.categorie === "M2M_VEHICULE");
+  const actives  = (l: NumeroSIM[]) => l.filter(s => s.statut === "ACTIVE").length;
+  const sitesAvecSim = sitesRMS.filter(s => s.sim_numero).length;
   const sitesOrange  = sitesRMS.filter(s => (s.sim_operateur ?? "Orange") === "Orange").length;
   const sitesFree    = sitesRMS.filter(s => s.sim_operateur === "Free").length;
-  const sitesAvecSim = sitesRMS.filter(s => s.sim_numero).length;
+  const somme = (arr: Evolution[]) => arr.filter(dansPeriode).reduce((s, p) => s + p.total, 0);
+  const coutSims = somme(evolSims), coutRms = somme(evolRms), coutVeh = somme(evolVeh);
+  const coutTotal = coutSims + coutRms + coutVeh;
+  const coutsParMois = parMois(evolSims).map((v, i) => v + parMois(evolRms)[i] + parMois(evolVeh)[i]);
+  // Tendance du coût total : mois sélectionné (ou dernier mois connu) vs mois précédent
+  const moisRef = filterMois || Math.max(0, ...coutsParMois.map((v, i) => (v > 0 ? i + 1 : 0)));
+  const tendanceCout = moisRef > 1 && coutsParMois[moisRef - 2] > 0
+    ? ((coutsParMois[moisRef - 1] - coutsParMois[moisRef - 2]) / coutsParMois[moisRef - 2]) * 100 : null;
+  const postes = [
+    { label: "SIM employés",  value: coutSims, color: BRAND,     nb: simsEmp.length,  unite: "SIM",  trend: derniere(evolSims)?.ecart_pct },
+    { label: "Sites RMS",     value: coutRms,  color: "#2d9cdb", nb: sitesRMS.length, unite: "site", trend: derniere(evolRms)?.ecart_pct },
+    { label: "Véhicules M2M", value: coutVeh,  color: "#94a3b8", nb: simsVeh.length,  unite: "SIM",  trend: derniere(evolVeh)?.ecart_pct },
+  ];
 
-  // ── Coûts téléphonie filtrés ───────────────────────────────────────────────
-  const filteredSims = simsCoutEvolution.filter(p => p.annee === filterAnnee && (filterMois === 0 || p.mois === filterMois));
-  const filteredVeh  = vehiculesCoutEvolution.filter(p => p.annee === filterAnnee && (filterMois === 0 || p.mois === filterMois));
-  const filteredRms  = sitesEvolution.filter(p => p.annee === filterAnnee && (filterMois === 0 || p.mois === filterMois));
-  const coutSims = filteredSims.reduce((s, p) => s + p.total, 0);
-  const coutVeh  = filteredVeh.reduce((s, p) => s + p.total, 0);
-  const coutRms  = filteredRms.reduce((s, p) => s + p.total, 0);
-  const coutTelTotal = coutSims + coutVeh + coutRms;
+  // ── Factures ───────────────────────────────────────────────────────────────
+  const montant = (f: FactureTelecom) => (f.solde_facture != null ? parseFloat(f.solde_facture) : 0);
+  const facturesPeriode = factures.filter(f => filterMois === 0 || f.mois === filterMois);
+  const totalFactures = facturesPeriode.reduce((s, f) => s + montant(f), 0);
+  const facturesParMois = Array.from({ length: 12 }, (_, i) =>
+    factures.filter(f => f.mois === i + 1).reduce((s, f) => s + montant(f), 0));
+  const derniereFacture = [...facturesPeriode].sort((a, b) => b.annee - a.annee || b.mois - a.mois)[0];
+  const parOperateur = Array.from(facturesPeriode.reduce((m, f) => {
+    const k = f.operateur ?? "Inconnu"; m.set(k, (m.get(k) ?? 0) + montant(f)); return m;
+  }, new Map<string, number>())).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  const top10 = facturesPeriode
+    .flatMap(f => f.lignes.map(l => ({
+      numero: l.numero_raw,
+      montant: l.solde_facture != null ? parseFloat(l.solde_facture) : l.montant_ttc != null ? parseFloat(l.montant_ttc) : parseFloat(l.montant),
+      mois: f.mois, annee: f.annee, operateur: f.operateur ?? "—",
+    })))
+    .filter(l => !isNaN(l.montant) && l.montant > 0)
+    .sort((a, b) => b.montant - a.montant)
+    .slice(0, 10);
 
-  // Dernière évolution connue (pour tendance)
-  const lastSimEvol = simsCoutEvolution.filter(p => p.annee === filterAnnee).sort((a,b) => b.mois - a.mois)[0];
-  const lastRmsEvol = sitesEvolution.filter(p => p.annee === filterAnnee).sort((a,b) => b.mois - a.mois)[0];
-  const lastVehEvol = vehiculesCoutEvolution.filter(p => p.annee === filterAnnee).sort((a,b) => b.mois - a.mois)[0];
-
-  // Courbes
-  const evolToChart = (arr: typeof sitesEvolution) =>
-    arr.filter(p => p.annee === filterAnnee)
-      .sort((a, b) => a.mois - b.mois)
-      .map(p => ({ label: MOIS_COURTS[p.mois], value: p.total }));
-
-  const rmsChart  = evolToChart(sitesEvolution);
-  const simsChart = evolToChart(simsCoutEvolution);
-  const vehChart  = evolToChart(vehiculesCoutEvolution);
-
-  // ── Matériels ──────────────────────────────────────────────────────────────
-  const donutEtat = stats ? [
-    { label:"Disponible",  value:stats.disponible,  color:"#003c71" },
-    { label:"Attribué",    value:stats.attribue,    color:"#1e6091" },
-    { label:"Maintenance", value:stats.maintenance, color:"#64748b" },
-    { label:"Réformé",     value:stats.reforme,     color:"#94a3b8" },
-    { label:"Hors service", value:stats.hors_service ?? 0, color:"#cbd5e1" },
-    { label:"Volé",        value:stats.vole ?? 0,   color:"#7c3aed" },
-  ] : [];
-
-  const donutType = byType.slice(0, 5).map((r, i) => ({
-    label: TYPE_LABELS[r.type] ?? r.type,
-    value: r.count,
-    color: ["#003c71","#1e6091","#2d9cdb","#64748b","#94a3b8"][i],
-  }));
-
-  // ── Attributions ───────────────────────────────────────────────────────────
-  const monthOf = (d: string | null) => {
-    if (!d) return null;
-    const dt = new Date(d);
-    return dt.getFullYear() === filterAnnee ? dt.getMonth() + 1 : null;
-  };
-  const attrByMonth = Array.from({ length: 12 }, (_, i) => ({
-    label: MOIS_COURTS[i + 1],
-    value: attributions.filter(a => monthOf(a.date_attribution) === i + 1).length,
-  }));
-
-  // ── Opérateurs factures ────────────────────────────────────────────────────
-  const operateurMap = new Map<string, number>();
-  filteredFactures.forEach(f => {
-    const k = f.operateur ?? "Inconnu";
-    operateurMap.set(k, (operateurMap.get(k) ?? 0) + factureTotal(f));
-  });
+  const alertesLicences = licences ? resumeLicences(licences).alertes : 0;
+  const prenom = (user?.full_name || "").split(" ")[0];
+  const aujourdhui = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
 
   return (
     <AppLayout>
+      <div className="max-w-[1400px] mx-auto">
 
-      {/* ── Header ── */}
-      <div className="sticky top-0 z-20 bg-camugray-100 pt-1 pb-4 -mt-1">
-        <div className="flex items-start justify-between flex-wrap gap-3 mb-3">
+        {/* ── En-tête ── */}
+        <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
           <div>
-            <h1 className="text-xl font-bold text-camublue-900">Tableau de bord</h1>
-            <p className="text-gray-500 text-xs mt-0.5">
-              {user?.full_name ? `${user.full_name} · ` : ""}{ONGLETS.find(o => o.id === onglet)?.label} · {onglet === "licences" ? "échéances" : onglet === "parc" ? filterAnnee : periodeLabel}
+            <h1 className="text-2xl font-semibold tracking-tight text-gray-900">Tableau de bord</h1>
+            <p className="text-sm text-gray-500 mt-1 first-letter:uppercase">
+              {prenom ? `Bonjour ${prenom} · ` : ""}{aujourdhui}
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {onglet !== "licences" && <select value={filterAnnee} onChange={e => setFilterAnnee(Number(e.target.value))}
-              className="input-base w-auto px-3 py-2 text-sm font-semibold">
-              {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
-            </select>}
-          </div>
+          {onglet !== "licences" && (
+            <div className="flex items-center gap-2">
+              {(onglet === "telephonie" || onglet === "factures") && (
+                <select value={filterMois} onChange={e => setFilterMois(Number(e.target.value))}
+                  className="h-9 rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-camublue-900/20">
+                  <option value={0}>Toute l'année</option>
+                  {moisDisponibles.map(m => <option key={m} value={m}>{MOIS[m]}</option>)}
+                </select>
+              )}
+              <select value={filterAnnee} onChange={e => setFilterAnnee(Number(e.target.value))}
+                className="h-9 rounded-xl border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-camublue-900/20">
+                {annees.map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
+          )}
         </div>
 
-        {/* Onglets */}
-        <div className="flex gap-1 p-1 bg-white rounded-2xl border border-gray-100 shadow-card w-fit max-w-full overflow-x-auto mb-3">
-          {ONGLETS.map(({ id, label, icon: Icon }) => {
-            const alertes = id === "licences" && licences ? resumeLicences(licences).alertes : 0;
-            return (
-              <button key={id} onClick={() => setOnglet(id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition ${
-                  onglet === id ? "bg-camublue-900 text-white shadow-sm" : "text-gray-500 hover:text-camublue-900 hover:bg-gray-50"
-                }`}>
-                <Icon size={15} /> {label}
-                {alertes > 0 && (
-                  <span className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
-                    onglet === id ? "bg-white text-red-600" : "bg-red-500 text-white"}`}>{alertes}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {/* ── Onglets ── */}
+        <nav className="flex gap-6 border-b border-gray-200 mb-6 overflow-x-auto">
+          {ONGLETS.map(({ id, label, icon: Icon }) => (
+            <button key={id} onClick={() => setOnglet(id)}
+              className={`relative flex items-center gap-2 pb-3 -mb-px text-sm font-medium whitespace-nowrap border-b-2 transition ${
+                onglet === id ? "border-camublue-900 text-camublue-900" : "border-transparent text-gray-500 hover:text-gray-800"
+              }`}>
+              <Icon size={16} /> {label}
+              {id === "licences" && alertesLicences > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                  {alertesLicences}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
 
-        {/* Chips mois */}
-        {(onglet === "telephonie" || onglet === "factures") && availableMonths.length > 0 && (
-          <div className="flex gap-1.5 flex-wrap">
-            <button onClick={() => setFilterMois(0)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
-                filterMois === 0
-                  ? "bg-camublue-900 text-white border-camublue-900"
-                  : "bg-white border-gray-200 text-gray-600 hover:border-camublue-900/30"
-              }`}>Annuel</button>
-            {availableMonths.map(m => (
-              <button key={m} onClick={() => setFilterMois(filterMois === m ? 0 : m)}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
-                  filterMois === m
-                    ? "bg-camublue-900 text-white border-camublue-900"
-                    : "bg-white border-gray-200 text-gray-600 hover:border-camublue-900/30"
-                }`}>{MOIS_LABELS[m]}</button>
-            ))}
+        {/* ══ PARC INFORMATIQUE ══════════════════════════════════════════════ */}
+        {onglet === "parc" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+              <Kpi label="Équipements" value={nombre(total)} icon={Package}
+                sub={<Link to="/parc" className="hover:text-camublue-900">Voir le parc →</Link>} />
+              <Kpi label="Attribués" value={nombre(stats?.attribue ?? 0)} icon={UserCheck}
+                sub={`${pourcent(stats?.attribue ?? 0, total)} % du parc · ${attrStats?.employees_actifs ?? 0} employés`} />
+              <Kpi label="Disponibles" value={nombre(stats?.disponible ?? 0)} icon={CheckCircle2} tone="green"
+                sub="Prêts à être attribués" />
+              <Kpi label="À traiter" value={nombre(aTraiter)} icon={Wrench} tone={aTraiter > 0 ? "amber" : "brand"}
+                sub={`${stats?.maintenance ?? 0} en maintenance · ${stats?.en_panne ?? 0} en panne`} />
+            </div>
+
+            <div className="grid lg:grid-cols-2 gap-5 items-start">
+              <Card title="État du parc" hint={`${nombre(total)} équipements`}>
+                <Repartition items={etatParc} total={total} />
+              </Card>
+              <Card title="Par type d'équipement">
+                <Classement items={byType.map(r => ({ label: TYPE_LABELS[r.type] ?? r.type, value: r.count }))} max={7} />
+              </Card>
+            </div>
+
+            <div className="grid lg:grid-cols-3 gap-5 items-start">
+              <Card title="Attributions" hint={String(filterAnnee)} className="lg:col-span-2"
+                action={attrStats && <span className="text-xs text-gray-400">{attrStats.active} actives · {attrStats.cloturee} clôturées</span>}>
+                <Histogramme valeurs={attributionsParMois} />
+              </Card>
+              <Card title="Services les plus équipés">
+                <Classement items={(attrStats?.par_service ?? []).map(r => ({ label: r.service || "—", value: r.count }))} max={6} />
+              </Card>
+            </div>
           </div>
         )}
-      </div>
 
-      {/* ════════════════════════════════════════════════════════════════════════
-          GRILLE PRINCIPALE
-      ════════════════════════════════════════════════════════════════════════ */}
-      <div className="space-y-5">
-      {/* ── Onglet Parc informatique ── */}
-      {onglet === "parc" && (
-      <div className="grid lg:grid-cols-2 gap-5 items-start">
-        {/* ════ 3. PARC INFORMATIQUE ═══════════════════════════════════════════ */}
-        <SCard icon={<Monitor size={12} className="text-white"/>} title="Parc Informatique"
-          accent="bg-camublue-900">
-          <div className="p-4 space-y-4">
+        {/* ══ TÉLÉPHONIE ═════════════════════════════════════════════════════ */}
+        {onglet === "telephonie" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+              <Kpi label="SIM employés" value={nombre(simsEmp.length)} icon={Smartphone}
+                sub={`${actives(simsEmp)} actives · ${simsEmp.length - actives(simsEmp)} inactives`} />
+              <Kpi label="Sites RMS" value={nombre(sitesRMS.length)} icon={RadioTower}
+                sub={`${sitesAvecSim} avec SIM · ${sitesOrange} Orange · ${sitesFree} Free`} />
+              <Kpi label="Véhicules M2M" value={nombre(simsVeh.length)} icon={Car}
+                sub={`${actives(simsVeh)} SIM actives`} />
+              <Kpi label={`Coût · ${periode}`} value={compact(coutTotal)} unit="FCFA" icon={Wallet}
+                sub={tendanceCout != null ? <><Tendance pct={tendanceCout} /> <span>en {MOIS[moisRef].toLowerCase()}</span></> : undefined} />
+            </div>
 
-            {/* 2 donuts côte à côte */}
-            <div className="flex gap-8 justify-center flex-wrap">
-              {/* État */}
-              <div className="flex flex-col items-center gap-2">
-                <DonutChart size={110} segments={donutEtat} total={stats?.total ?? 0} />
-                <div className="space-y-1 min-w-[110px]">
-                  {[
-                    { label:"Disponible",  color:"#003c71", val:stats?.disponible  ?? 0 },
-                    { label:"Attribué",    color:"#1e6091", val:stats?.attribue    ?? 0 },
-                    { label:"Maintenance", color:"#64748b", val:stats?.maintenance ?? 0 },
-                    { label:"Réformé",     color:"#94a3b8", val:stats?.reforme     ?? 0 },
-                    { label:"Hors service", color:"#cbd5e1", val:stats?.hors_service ?? 0 },
-                    { label:"Volé",        color:"#7c3aed", val:stats?.vole ?? 0 },
-                  ].map(r => (
-                    <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }}/>
-                        {r.label}
-                      </div>
-                      <span className="font-bold text-gray-700">{r.val}</span>
+            <div className="grid lg:grid-cols-5 gap-5 items-start">
+              <Card title="Répartition du budget" hint={periode} className="lg:col-span-2">
+                {coutTotal > 0 ? (
+                  <>
+                    <Repartition total={coutTotal} format={compact}
+                      items={postes.map(p => ({ label: p.label, value: p.value, color: p.color }))} />
+                    <div className="mt-5 pt-4 border-t border-gray-100 grid grid-cols-3 gap-3 text-xs">
+                      {postes.map(p => (
+                        <div key={p.label}>
+                          <p className="text-gray-400 truncate">{p.label}</p>
+                          <p className="mt-1 font-semibold text-gray-800 tabular-nums">
+                            {p.nb > 0 ? `${nombre(p.value / p.nb)} F` : "—"}<span className="font-normal text-gray-400"> / {p.unite}</span>
+                          </p>
+                          <p className="mt-0.5"><Tendance pct={p.trend} /></p>
+                        </div>
+                      ))}
                     </div>
+                  </>
+                ) : <Vide>Aucune donnée de coût pour {periode}</Vide>}
+              </Card>
+              <Card title="Évolution des coûts" hint={`${filterAnnee} · FCFA`} className="lg:col-span-3">
+                <Histogramme valeurs={coutsParMois} moisActif={filterMois} format={compact} />
+              </Card>
+            </div>
+
+            {top10.length > 0 && (
+              <Card title="Lignes les plus coûteuses" hint={periode}>
+                <ol className="divide-y divide-gray-50">
+                  {top10.map((l, i) => (
+                    <li key={`${l.numero}-${l.mois}-${i}`} className="flex items-center gap-4 py-2.5">
+                      <span className="w-6 text-sm font-semibold text-gray-300 tabular-nums">{i + 1}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-gray-900 font-mono">{l.numero}</p>
+                        <p className="text-xs text-gray-400">{l.operateur} · {MOIS[l.mois]} {l.annee}</p>
+                      </div>
+                      <div className="hidden sm:block w-40 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                        <div className="h-full rounded-full bg-camublue-900" style={{ width: `${(l.montant / top10[0].montant) * 100}%` }} />
+                      </div>
+                      <span className="w-28 text-right text-sm font-semibold text-gray-900 tabular-nums">{nombre(l.montant)} F</span>
+                    </li>
                   ))}
-                </div>
-              </div>
-
-              {/* Séparateur vertical */}
-              {donutType.length > 0 && <div className="hidden sm:block w-px bg-gray-100 self-stretch mx-2" />}
-
-              {/* Par type */}
-              {donutType.length > 0 && (
-                <div className="flex flex-col items-center gap-2">
-                  <DonutChart size={110} segments={donutType} total={stats?.total ?? 0} />
-                  <div className="space-y-1 min-w-[110px]">
-                    {donutType.map(r => (
-                      <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: r.color }}/>
-                          {r.label}
-                        </div>
-                        <span className="font-bold text-gray-700">{r.value}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* KPIs complémentaires */}
-            <div className="rounded-xl bg-gray-50 px-4 py-3 space-y-0">
-              <KpiRow label="Total équipements" value={stats?.total ?? 0} />
-              <KpiRow label="Taux d'attribution"
-                value={stats && stats.total > 0
-                  ? `${Math.round((stats.attribue / stats.total) * 100)}%`
-                  : "—"} />
-              <KpiRow label="En maintenance"    value={stats?.maintenance ?? 0} colorDot="#f59e0b" />
-              <KpiRow label="Réformés"          value={stats?.reforme     ?? 0} colorDot="#ef4444" />
-              <KpiRow label="Hors service"      value={stats?.hors_service ?? 0} colorDot="#6b7280" />
-              <KpiRow label="Volés"             value={stats?.vole ?? 0} colorDot="#7c3aed" />
-            </div>
-          </div>
-        </SCard>
-
-      {/* ── Ligne 4 : Attributions ── */}
-      {/* ════ 5. ATTRIBUTIONS ════════════════════════════════════════════════ */}
-      <SCard icon={<ClipboardList size={12} className="text-white"/>} title="Attributions"
-        badge={String(filterAnnee)} accent="bg-camublue-900">
-        <div className="p-4 space-y-4">
-
-          {/* Donut + top services */}
-          <div className="flex gap-4 items-start flex-wrap">
-            {attrStats && (
-              <div className="flex flex-col items-center gap-2 shrink-0">
-                <DonutChart size={110}
-                  segments={[
-                    { label:"Actives",   value:attrStats.active,   color:"#10b981" },
-                    { label:"Clôturées", value:attrStats.cloturee, color:"#94a3b8" },
-                  ].filter(s => s.value > 0)}
-                  total={attrStats.active + attrStats.cloturee}
-                />
-                <div className="space-y-1 min-w-[110px]">
-                  <KpiRow label="Actives"        value={attrStats.active}           colorDot="#003c71" />
-                  <KpiRow label="Clôturées"      value={attrStats.cloturee}         colorDot="#94a3b8" />
-                  <KpiRow label="Employés actifs" value={attrStats.employees_actifs} colorDot="#1e6091" />
-                </div>
-              </div>
-            )}
-
-            {/* Top services + courbe */}
-            <div className="flex-1 min-w-[140px] space-y-3">
-              {attrStats && attrStats.par_service.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] text-gray-400 font-semibold uppercase tracking-wide">Top services</p>
-                  {attrStats.par_service.slice(0, 5).map((r, i) => {
-                    const max = attrStats.par_service[0]?.count ?? 1;
-                    const pct = (r.count / max) * 100;
-                    const colors = ["#003c71","#1e6091","#2d9cdb","#64748b","#94a3b8"];
-                    return (
-                      <div key={r.service}>
-                        <div className="flex justify-between text-[11px] mb-0.5">
-                          <span className="text-gray-600 truncate max-w-[110px]">{r.service}</span>
-                          <span className="font-bold text-gray-700 ml-2">{r.count}</span>
-                        </div>
-                        <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                          <div className="h-full rounded-full" style={{ width:`${pct}%`, backgroundColor:colors[i] }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {attrByMonth.some(d => d.value > 0) && (
-                <div>
-                  <p className="text-[10px] text-gray-400 font-semibold mb-0.5">Attributions {filterAnnee}</p>
-                  <MiniLine data={attrByMonth} colorHex="#1e6091" />
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </SCard>
-
-      </div>
-      )}
-
-      {/* ── Onglet Téléphonie ── */}
-      {onglet === "telephonie" && (<>
-      {/* ── Ligne 1 : Téléphonie + Ventilation ── */}
-      <div className="grid lg:grid-cols-2 gap-5">
-
-        {/* ════ 1. TÉLÉPHONIE ══════════════════════════════════════════════════ */}
-        <SCard icon={<Phone size={12} className="text-white"/>} title="Téléphonie"
-          badge={periodeLabel} accent="bg-camublue-900">
-          <div className="p-4 space-y-4">
-
-            {/* Ligne 1 : 3 donuts avec compteurs actifs/inactifs */}
-            <div className="grid grid-cols-3 gap-3">
-              {/* SIM Employés */}
-              <div className="flex flex-col items-center gap-2">
-                <DonutChart size={100}
-                  segments={[
-                    { label:"Actives",    value:simByStatut.get("ACTIVE")??0,    color:"#003c71" },
-                    { label:"Inactives",  value:simByStatut.get("INACTIVE")??0,  color:"#94a3b8" },
-                    { label:"Suspendues", value:simByStatut.get("SUSPENDUE")??0, color:"#64748b" },
-                  ].filter(s=>s.value>0)}
-                  total={simByCategorie.get("EMPLOYE") ?? 0}
-                />
-                <div className="text-center">
-                  <p className="text-[11px] font-bold text-gray-700">SIM Employés</p>
-                  <div className="flex items-center justify-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-emerald-600 font-semibold">
-                      {sims.filter(s=>s.categorie==="EMPLOYE"&&s.statut==="ACTIVE").length} actives
-                    </span>
-                    <span className="text-gray-300">·</span>
-                    <span className="text-[10px] text-gray-400 font-semibold">
-                      {sims.filter(s=>s.categorie==="EMPLOYE"&&s.statut!=="ACTIVE").length} inact.
-                    </span>
-                  </div>
-                  {lastSimEvol?.ecart_pct != null && <Trend pct={lastSimEvol.ecart_pct} />}
-                </div>
-              </div>
-
-              {/* Sites RMS */}
-              <div className="flex flex-col items-center gap-2">
-                <DonutChart size={100}
-                  segments={[
-                    { label:"Orange", value:sitesOrange,                              color:"#1e6091" },
-                    { label:"Free",   value:sitesFree,                                color:"#2d9cdb" },
-                    { label:"Autres", value:sitesRMS.length-sitesOrange-sitesFree,    color:"#94a3b8" },
-                  ].filter(s=>s.value>0)}
-                  total={sitesRMS.length}
-                />
-                <div className="text-center">
-                  <p className="text-[11px] font-bold text-gray-700">Sites RMS</p>
-                  <div className="flex items-center justify-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-emerald-600 font-semibold">
-                      {sitesAvecSim} avec SIM
-                    </span>
-                    <span className="text-gray-300">·</span>
-                    <span className="text-[10px] text-gray-400 font-semibold">
-                      {sitesRMS.length - sitesAvecSim} sans
-                    </span>
-                  </div>
-                  {lastRmsEvol?.ecart_pct != null && <Trend pct={lastRmsEvol.ecart_pct} />}
-                </div>
-              </div>
-
-              {/* Véhicules M2M */}
-              <div className="flex flex-col items-center gap-2">
-                <DonutChart size={100}
-                  segments={[
-                    { label:"SIM M2M", value:simByCategorie.get("M2M_VEHICULE")??0, color:"#2d9cdb" },
-                    { label:"Sans",    value:Math.max(0,(simByCategorie.get("M2M_VEHICULE")??0)===0?1:0), color:"#e2e8f0" },
-                  ].filter(s=>s.value>0)}
-                  total={simByCategorie.get("M2M_VEHICULE") ?? 0}
-                />
-                <div className="text-center">
-                  <p className="text-[11px] font-bold text-gray-700">Véhicules M2M</p>
-                  <div className="flex items-center justify-center gap-2 mt-0.5">
-                    <span className="text-[10px] text-emerald-600 font-semibold">
-                      {sims.filter(s=>s.categorie==="M2M_VEHICULE"&&s.statut==="ACTIVE").length} actives
-                    </span>
-                    <span className="text-gray-300">·</span>
-                    <span className="text-[10px] text-gray-400 font-semibold">
-                      {sims.filter(s=>s.categorie==="M2M_VEHICULE"&&s.statut!=="ACTIVE").length} inact.
-                    </span>
-                  </div>
-                  {lastVehEvol?.ecart_pct != null && <Trend pct={lastVehEvol.ecart_pct} />}
-                </div>
-              </div>
-            </div>
-
-            {/* Ligne 2 : détail KPIs */}
-            <div className="rounded-xl bg-gray-50 px-4 py-3 space-y-0">
-              <KpiRow label="Total SIM"         value={sims.length} />
-              <KpiRow label="Actives"           value={simActives}    colorDot="#10b981" />
-              <KpiRow label="Inactives / Susp." value={simInactives}  colorDot="#94a3b8" />
-              <KpiRow label="Sites RMS"         value={sitesRMS.length} />
-              <KpiRow label="Sites avec SIM"    value={sitesAvecSim}  colorDot="#f97316" />
-              <KpiRow label="Sites Orange"      value={sitesOrange}   colorDot="#f97316" />
-              <KpiRow label="Sites Free"        value={sitesFree}     colorDot="#ef4444" />
-              {coutTelTotal > 0 && (
-                <KpiRow label="Coût total" value={`${Math.round(coutTelTotal).toLocaleString("fr-FR")} FCFA`} />
-              )}
-            </div>
-
-            {/* Ligne 3 : mini courbes */}
-            {(simsChart.length > 0 || rmsChart.length > 0 || vehChart.length > 0) && (
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { chart:simsChart, color:"#003c71", label:"SIM emp." },
-                  { chart:rmsChart,  color:"#1e6091", label:"RMS"      },
-                  { chart:vehChart,  color:"#2d9cdb", label:"Véh."     },
-                ].map(c => c.chart.length > 0 && (
-                  <div key={c.label}>
-                    <p className="text-[10px] text-gray-400 font-semibold mb-0.5">{c.label}</p>
-                    <MiniLine data={c.chart} colorHex={c.color} />
-                  </div>
-                ))}
-              </div>
+                </ol>
+              </Card>
             )}
           </div>
-        </SCard>
+        )}
 
-        {/* ════ 2. VENTILATION BUDGET TÉLÉPHONIE ═══════════════════════════════ */}
-        <SCard icon={<Wallet size={12} className="text-white"/>} title="Ventilation du budget téléphonie"
-          badge={periodeLabel} accent="bg-[#003c71]" flex>
-          <div className="flex flex-col flex-1">
-            {coutTelTotal === 0 ? (
-              <p className="text-gray-400 text-xs text-center py-8">Aucune donnée de coût pour {periodeLabel}</p>
-            ) : (
-              <>
-                {/* Donut + légende */}
-                <div className="flex items-center justify-center gap-8 py-6 px-4 border-b border-gray-50 shrink-0">
-                  <DonutChart size={160}
-                    segments={[
-                      { label:"SIM Employés",  value:Math.round(coutSims), color:"#003c71" },
-                      { label:"Sites RMS",     value:Math.round(coutRms),  color:"#1e6091" },
-                      { label:"Véhicules M2M", value:Math.round(coutVeh),  color:"#2d9cdb" },
-                    ].filter(s => s.value > 0)}
-                    total={Math.round(coutTelTotal)}
-                  />
-                  <div className="space-y-2 min-w-[160px]">
-                    {[
-                      { label:"SIM Employés",  value:coutSims, color:"#003c71" },
-                      { label:"Sites RMS",     value:coutRms,  color:"#1e6091" },
-                      { label:"Véhicules M2M", value:coutVeh,  color:"#2d9cdb" },
-                    ].filter(c => c.value > 0).map(c => (
-                      <div key={c.label} className="flex items-center justify-between gap-4 text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor:c.color }}/>
-                          <span className="text-gray-600 font-medium">{c.label}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-gray-800">{Math.round(c.value/1000)}k</span>
-                          <span className="text-[10px] text-gray-400">
-                            {coutTelTotal > 0 ? `${Math.round((c.value/coutTelTotal)*100)}%` : ""}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                    <div className="pt-2 border-t border-gray-100 flex justify-between text-xs font-bold">
-                      <span className="text-gray-500">Total</span>
-                      <span className="text-camublue-900">{Math.round(coutTelTotal).toLocaleString("fr-FR")} F</span>
-                    </div>
-                  </div>
-                </div>
+        {/* ══ FACTURES ═══════════════════════════════════════════════════════ */}
+        {onglet === "factures" && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+              <Kpi label="Factures" value={facturesPeriode.length} icon={FileText} sub={periode} />
+              <Kpi label="Montant total" value={compact(totalFactures)} unit="FCFA" icon={Wallet} />
+              <Kpi label="Moyenne par facture" icon={Calculator} unit="FCFA"
+                value={compact(facturesPeriode.length ? totalFactures / facturesPeriode.length : 0)} />
+              <Kpi label="Dernière évolution" icon={Activity}
+                value={derniereFacture?.ecart_pct != null ? `${derniereFacture.ecart_pct > 0 ? "+" : ""}${derniereFacture.ecart_pct.toFixed(1)} %` : "—"}
+                tone={derniereFacture?.ecart_pct != null && derniereFacture.ecart_pct > 0 ? "red" : "green"}
+                sub={derniereFacture ? `${MOIS[derniereFacture.mois]} vs mois précédent` : undefined} />
+            </div>
 
-                {/* Tableau */}
-                <div className="overflow-x-auto flex-1">
-              <table className="w-full h-full text-[11px]">
-                <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="text-left px-4 py-2.5 font-semibold text-gray-500">Poste</th>
-                    <th className="text-right px-4 py-2.5 font-semibold text-gray-500">Éléments</th>
-                    <th className="text-right px-4 py-2.5 font-semibold text-gray-500">Montant (FCFA)</th>
-                    <th className="text-right px-4 py-2.5 font-semibold text-gray-500">Coût unitaire</th>
-                    <th className="text-right px-4 py-2.5 font-semibold text-gray-500">% budget</th>
-                    <th className="px-4 py-2.5 w-32 font-semibold text-gray-500">Répartition</th>
-                    <th className="text-right px-4 py-2.5 font-semibold text-gray-500">Tendance</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {[
-                    { label:"SIM Employés",  value:coutSims, color:"#003c71", nb:simByCategorie.get("EMPLOYE")??0,      unite:"SIM",   trend:lastSimEvol?.ecart_pct??null },
-                    { label:"Sites RMS",     value:coutRms,  color:"#1e6091", nb:sitesRMS.length,                        unite:"site",  trend:lastRmsEvol?.ecart_pct??null },
-                    { label:"Véhicules M2M", value:coutVeh,  color:"#2d9cdb", nb:simByCategorie.get("M2M_VEHICULE")??0, unite:"SIM",   trend:lastVehEvol?.ecart_pct??null },
-                  ].map(c => {
-                    const pct = coutTelTotal > 0 ? (c.value / coutTelTotal) * 100 : 0;
-                    const pu  = c.nb > 0 ? c.value / c.nb : 0;
-                    return (
-                      <tr key={c.label} className="hover:bg-gray-50/60 transition h-16">
-                        <td className="px-4 py-4">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor:c.color }}/>
-                            <span className="font-semibold text-gray-800">{c.label}</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 text-right text-gray-600">{c.nb} {c.unite}{c.nb > 1 && c.unite !== "SIM" ? "s" : ""}</td>
-                        <td className="px-4 py-4 text-right font-bold text-gray-800">{Math.round(c.value).toLocaleString("fr-FR")}</td>
-                        <td className="px-4 py-4 text-right text-gray-500">{pu > 0 ? Math.round(pu).toLocaleString("fr-FR") : "—"}</td>
-                        <td className="px-4 py-4 text-right font-semibold text-gray-700">{Math.round(pct)}%</td>
-                        <td className="px-4 py-4">
-                          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width:`${pct}%`, backgroundColor:c.color }} />
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 text-right">
-                          {c.trend != null ? <Trend pct={c.trend} /> : <span className="text-gray-300">—</span>}
-                        </td>
+            <div className="grid lg:grid-cols-3 gap-5 items-start">
+              <Card title="Montant mensuel" hint={`${filterAnnee} · FCFA`} className="lg:col-span-2">
+                {factLoading ? <Vide>Chargement…</Vide> : <Histogramme valeurs={facturesParMois} moisActif={filterMois} format={compact} />}
+              </Card>
+              <Card title="Par opérateur" hint={periode}>
+                <Classement items={parOperateur} format={compact} />
+              </Card>
+            </div>
+
+            <Card title="Détail des factures" hint={periode}
+              action={<Link to="/factures" className="text-xs font-medium text-camublue-900 hover:underline flex items-center gap-1">Toutes les factures <ArrowRight size={12} /></Link>}>
+              {factLoading ? <Vide>Chargement…</Vide> : facturesPeriode.length === 0 ? <Vide>Aucune facture pour {periode}</Vide> : (
+                <div className="overflow-x-auto -mx-5">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs text-gray-400 border-b border-gray-100">
+                        <th className="text-left font-medium px-5 pb-3">Mois</th>
+                        <th className="text-left font-medium px-5 pb-3">Opérateur</th>
+                        <th className="text-right font-medium px-5 pb-3">Lignes</th>
+                        <th className="text-right font-medium px-5 pb-3">Montant</th>
+                        <th className="text-right font-medium px-5 pb-3">Évolution</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="bg-[#003c71]/5 border-t border-[#003c71]/10">
-                    <td colSpan={2} className="px-4 py-2.5 font-bold text-gray-600 text-[11px]">Total</td>
-                    <td className="px-4 py-2.5 text-right font-black text-camublue-900 text-[11px]">
-                      {Math.round(coutTelTotal).toLocaleString("fr-FR")}
-                    </td>
-                    <td colSpan={4} />
-                  </tr>
-                </tfoot>
-              </table>
-                </div>{/* fin overflow-x-auto */}
-              </>
-            )}
-          </div>
-        </SCard>
-
-      </div>{/* fin grille ligne 1 */}
-
-      {/* ── Ligne 2 : Top 10 lignes téléphoniques ── */}
-      {(() => {
-        type TopLigne = { numero: string; montant: number; mois: number; annee: number; operateur: string };
-        const top10: TopLigne[] = filteredFactures
-          .flatMap(f => f.lignes.map(l => ({
-            numero:    l.numero_raw,
-            montant:   l.solde_facture != null ? parseFloat(l.solde_facture)
-                     : l.montant_ttc  != null ? parseFloat(l.montant_ttc)
-                     : parseFloat(l.montant),
-            mois:      f.mois,
-            annee:     f.annee,
-            operateur: f.operateur ?? "—",
-          })))
-          .filter(l => !isNaN(l.montant) && l.montant > 0)
-          .sort((a, b) => b.montant - a.montant)
-          .slice(0, 10);
-
-        if (top10.length === 0) return null;
-        return (
-          <SCard icon={<Receipt size={12} className="text-white"/>}
-            title="Top 10 — Lignes téléphoniques les plus coûteuses"
-            badge={periodeLabel} accent="bg-camublue-900">
-            <div className="overflow-x-auto">
-              <table className="w-full text-[11px]">
-                <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="text-center px-3 py-2.5 font-semibold text-gray-400 w-8">#</th>
-                    <th className="text-left px-3 py-2.5 font-semibold text-gray-500">Numéro</th>
-                    <th className="text-left px-3 py-2.5 font-semibold text-gray-500">Opérateur</th>
-                    <th className="text-left px-3 py-2.5 font-semibold text-gray-500">Période</th>
-                    <th className="text-right px-3 py-2.5 font-semibold text-gray-500">Montant (FCFA)</th>
-                    <th className="px-3 py-2.5 w-36">
-                      <span className="text-gray-400 font-semibold">Part du total</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {top10.map((l, i) => {
-                    const pct = totalFactures > 0 ? (l.montant / totalFactures) * 100 : 0;
-                    const heat = i < 3 ? "#003c71" : i < 6 ? "#1e6091" : "#2d9cdb";
-                    return (
-                      <tr key={`${l.numero}-${l.mois}`} className="hover:bg-gray-50/60 transition">
-                        <td className="px-3 py-2 text-center">
-                          <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-black text-white`}
-                            style={{ backgroundColor: heat }}>
-                            {i + 1}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 font-mono font-semibold text-gray-800">{l.numero}</td>
-                        <td className="px-3 py-2 text-gray-500">{l.operateur}</td>
-                        <td className="px-3 py-2 text-gray-500">{MOIS_LABELS[l.mois]} {l.annee}</td>
-                        <td className="px-3 py-2 text-right font-black text-gray-800">
-                          {Math.round(l.montant).toLocaleString("fr-FR")}
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="flex items-center gap-1.5">
-                            <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                              <div className="h-full rounded-full" style={{ width:`${pct}%`, backgroundColor:heat }} />
-                            </div>
-                            <span className="text-[10px] text-gray-400 shrink-0 w-7 text-right">{pct.toFixed(1)}%</span>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
-                  <tr className="bg-[#003c71]/5 border-t border-[#003c71]/10">
-                    <td colSpan={4} className="px-3 py-2 font-bold text-gray-500 text-[11px]">Cumul Top 10</td>
-                    <td className="px-3 py-2 text-right font-black text-camublue-900 text-[11px]">
-                      {Math.round(top10.reduce((s,l)=>s+l.montant,0)).toLocaleString("fr-FR")}
-                    </td>
-                    <td className="px-3 py-2 text-[10px] text-gray-400 text-right">
-                      {totalFactures > 0
-                        ? `${((top10.reduce((s,l)=>s+l.montant,0)/totalFactures)*100).toFixed(1)}% du total`
-                        : ""}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </SCard>
-        );
-      })()}
-
-      </>)}
-
-      {/* ── Onglet Factures ── */}
-      {onglet === "factures" && (
-      <div className="grid gap-5">
-        {/* ════ 4. FACTURES ════════════════════════════════════════════════════ */}
-        <SCard icon={<Receipt size={12} className="text-white"/>} title="Factures"
-          badge={periodeLabel} accent="bg-camublue-900">
-          <div className="p-4 space-y-4">
-
-            {/* KPIs */}
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { label:"Factures",   value:nbFactures,                                          color:"text-camublue-900" },
-                { label:"Total FCFA", value:Math.round(totalFactures).toLocaleString("fr-FR"),   color:"text-camublue-900" },
-                { label:"Moyenne",    value:Math.round(moyenneFacture).toLocaleString("fr-FR"),  color:"text-camublue-900" },
-              ].map(k => (
-                <div key={k.label} className="rounded-xl bg-gray-50 p-3 text-center">
-                  <p className={`text-base font-black leading-none ${k.color}`}>{k.value}</p>
-                  <p className="text-[10px] text-gray-400 font-semibold mt-1">{k.label}</p>
-                  {k.label === "Factures" && dernierEcartPct != null && (
-                    <div className="mt-1 flex justify-center"><Trend pct={dernierEcartPct} /></div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* Mini courbe mensuelle */}
-            {!factLoading && nbFactures > 0 && (
-              <div>
-                <p className="text-[10px] text-gray-400 font-semibold mb-1">Évolution mensuelle {filterAnnee}</p>
-                <MiniLine data={monthlyFact} colorHex="#003c71" />
-              </div>
-            )}
-
-            {/* Tableau résumé */}
-            {!factLoading && nbFactures > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-gray-100">
-                <table className="w-full text-[11px]">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-100">
-                      <th className="text-left px-3 py-2 font-semibold text-gray-500">Mois</th>
-                      <th className="text-left px-3 py-2 font-semibold text-gray-500">Opérateur</th>
-                      <th className="text-right px-3 py-2 font-semibold text-gray-500">Lignes</th>
-                      <th className="text-right px-3 py-2 font-semibold text-gray-500">Montant</th>
-                      <th className="text-right px-3 py-2 font-semibold text-gray-500">Évol.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-50">
-                    {[...filteredFactures]
-                      .sort((a, b) => b.mois - a.mois)
-                      .map(f => (
-                        <tr key={f.id} className="hover:bg-gray-50/60 transition">
-                          <td className="px-3 py-2 font-semibold text-gray-700">
-                            {MOIS_LABELS[f.mois]}
+                    </thead>
+                    <tbody className="divide-y divide-gray-50">
+                      {[...facturesPeriode].sort((a, b) => b.mois - a.mois).map(f => (
+                        <tr key={f.id} className="hover:bg-gray-50/70">
+                          <td className="px-5 py-3 font-medium text-gray-900">
+                            <Link to={`/factures/${f.id}`} className="hover:text-camublue-900">{MOIS[f.mois]}</Link>
                           </td>
-                          <td className="px-3 py-2 text-gray-500">{f.operateur ?? "—"}</td>
-                          <td className="px-3 py-2 text-right text-gray-500">{f.lignes.length}</td>
-                          <td className="px-3 py-2 text-right font-bold text-gray-800">
-                            {factureTotal(f).toLocaleString("fr-FR")}
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            {f.ecart_pct != null
-                              ? <Trend pct={f.ecart_pct} />
-                              : <span className="text-gray-300">—</span>}
+                          <td className="px-5 py-3 text-gray-500">{f.operateur ?? "—"}</td>
+                          <td className="px-5 py-3 text-right text-gray-500 tabular-nums">{f.lignes.length}</td>
+                          <td className="px-5 py-3 text-right font-semibold text-gray-900 tabular-nums">{nombre(montant(f))} F</td>
+                          <td className="px-5 py-3 text-right text-xs">
+                            {f.ecart_pct != null ? <Tendance pct={f.ecart_pct} /> : <span className="text-gray-300">—</span>}
                           </td>
                         </tr>
                       ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-[#003c71]/5 border-t border-[#003c71]/10">
-                      <td colSpan={3} className="px-3 py-2 font-bold text-gray-600 text-[11px]">Total</td>
-                      <td className="px-3 py-2 text-right font-black text-camublue-900 text-[11px]">
-                        {Math.round(totalFactures).toLocaleString("fr-FR")}
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            ) : factLoading ? (
-              <p className="text-gray-400 text-xs text-center py-4">Chargement…</p>
-            ) : (
-              <p className="text-gray-400 text-xs text-center py-4">Aucune facture pour {periodeLabel}</p>
-            )}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t border-gray-100">
+                        <td colSpan={3} className="px-5 pt-3 text-sm font-medium text-gray-500">Total</td>
+                        <td className="px-5 pt-3 text-right font-semibold text-camublue-900 tabular-nums">{nombre(totalFactures)} F</td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+            </Card>
           </div>
-        </SCard>
+        )}
 
+        {/* ══ LICENCES ═══════════════════════════════════════════════════════ */}
+        {onglet === "licences" && <OngletLicences licences={licences} />}
       </div>
-      )}
-
-      {/* ── Onglet Licences ── */}
-      {onglet === "licences" && <LicencesDashboard licences={licences} />}
-
-      </div>{/* fin space-y-5 */}
     </AppLayout>
   );
 }
