@@ -38,6 +38,7 @@ export interface Materiel {
   fichier_rebut_nom?: string | null;
   fichier_perte_nom?: string | null;
   commentaire?:       string | null;
+  business_line?:     string | null;
 }
 
 // ── Attributions ──────────────────────────────────────────────────────────────

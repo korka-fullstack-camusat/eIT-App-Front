@@ -29,6 +29,20 @@ ax.interceptors.response.use(
   }
 );
 
+export interface RapportRemplacement {
+  ok: boolean;
+  dry_run: boolean;
+  total_fichier: number;
+  crees?: number;
+  mis_a_jour?: number;
+  supprimes?: number;
+  attributions_supprimees?: number;
+  attributions_cloturees?: number;
+  supprimes_apercu?: string[];
+  erreurs: { ligne: number; message: string }[];
+  avertissements: { ligne: number; message: string }[];
+}
+
 // ── Pièces jointes ────────────────────────────────────────────────────────────
 const uploadFile = <T,>(url: string, file: File) => {
   const form = new FormData();
@@ -96,6 +110,14 @@ export const materielService = {
     form.append("file", file);
     return ax.post<{ created: number; errors: { ligne: number; message: string }[]; total_lignes: number }>(
       "/materiels/import", form, { headers: { "Content-Type": "multipart/form-data" } }
+    ).then(r => r.data);
+  },
+  // Remplacement complet du parc (admin) — dryRun=true : analyse sans modification
+  importRemplacement: (file: File, dryRun: boolean) => {
+    const form = new FormData();
+    form.append("file", file);
+    return ax.post<RapportRemplacement>(
+      `/materiels/import-remplacement?dry_run=${dryRun}`, form, { headers: { "Content-Type": "multipart/form-data" } }
     ).then(r => r.data);
   },
   importUpdate: (file: File) => {

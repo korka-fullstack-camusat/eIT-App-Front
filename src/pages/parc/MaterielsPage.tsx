@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import { useAuth } from "@/contexts/AuthContext";
 import { materielService, attributionService, employeeService, templateService, ax } from "@/services/api";
 import type { Materiel } from "@/types";
+import type { RapportRemplacement } from "@/services/api";
 
 const STATUT_COLORS: Record<string, string> = {
   DISPONIBLE:  "bg-emerald-100 text-emerald-700",
@@ -78,7 +79,14 @@ function StatCard({
 }
 
 export function MaterielsContent() {
-  const { isViewer } = useAuth();
+  const { isViewer, user } = useAuth();
+  const isAdmin = user?.role === "ADMIN";
+  // Import « remplacement complet » du parc (admin)
+  const [rempOpen,    setRempOpen]    = useState(false);
+  const [rempFile,    setRempFile]    = useState<File | null>(null);
+  const [rempLoading, setRempLoading] = useState(false);
+  const [rempRapport, setRempRapport] = useState<RapportRemplacement | null>(null);
+  const [rempConfirm, setRempConfirm] = useState("");
   const [items,    setItems]    = useState<Materiel[]>([]);
   const [loading,  setLoading]  = useState(true);
 
@@ -636,6 +644,21 @@ export function MaterielsContent() {
     } finally { setFileBusy(false); }
   };
 
+  const runRemplacement = async (dryRun: boolean) => {
+    if (!rempFile) return;
+    setRempLoading(true);
+    try {
+      const rapport = await materielService.importRemplacement(rempFile, dryRun);
+      setRempRapport(rapport);
+      if (!dryRun && rapport.ok) {
+        toast.success("Parc remplacé par le contenu du fichier");
+        load(); loadStats();
+      }
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail ?? "Erreur lors de l'import");
+    } finally { setRempLoading(false); }
+  };
+
   const openParcours = async (m: Materiel) => {
     setGererItem(null);
     setParcoursItem(m);
@@ -800,6 +823,14 @@ export function MaterielsContent() {
               <span>Exporter</span>
               <span className="text-[10px] bg-emerald-200 rounded px-1 py-0.5 font-bold leading-none">.xlsx</span>
             </button>
+            {isAdmin && (
+            <button onClick={() => { setRempOpen(true); setRempFile(null); setRempRapport(null); setRempConfirm(""); }}
+              title="Remplacer tout le parc par le contenu d'un fichier Excel"
+              className="flex items-center gap-2 px-4 py-2 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-sm font-semibold transition shadow-sm">
+              <Upload size={15} />
+              <span>Remplacer le parc</span>
+            </button>
+            )}
             {!isViewer && (
             <button onClick={() => setImportOpen(true)}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-sm font-semibold transition shadow-sm">
@@ -1274,6 +1305,9 @@ export function MaterielsContent() {
                       </p>
                       {detailItem.beneficiaire_matricule && (
                         <p className="text-xs text-gray-400">Matricule {detailItem.beneficiaire_matricule}</p>
+                      )}
+                      {detailItem.business_line && (
+                        <p className="text-xs text-gray-400">Business Line : {detailItem.business_line}</p>
                       )}
                     </div>
                   </div>
@@ -2011,6 +2045,121 @@ export function MaterielsContent() {
                   Enregistrer
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modal Remplacement du parc (admin) ────────────────────────────── */}
+      {rempOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
+              <div>
+                <h2 className="font-bold text-lg text-camublue-900">Remplacer le parc</h2>
+                <p className="text-xs text-gray-400 mt-0.5">Le fichier devient la référence — rapprochement par Référence</p>
+              </div>
+              <button onClick={() => setRempOpen(false)} disabled={rempLoading}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 transition">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-4 overflow-y-auto">
+              {!rempRapport && (
+                <>
+                  <ul className="text-xs text-gray-600 space-y-1 list-disc pl-4">
+                    <li>Format attendu : l'export Excel des matériels (Type, Marque, Modèle, N° Série, Adresse MAC, Référence, N° PO, Statut, Date Acquisition, Assigné à, Business Line, Commentaire).</li>
+                    <li>Référence déjà en base : le matériel est mis à jour et garde son historique.</li>
+                    <li>Référence absente du fichier : le matériel est <strong>supprimé</strong> avec ses attributions.</li>
+                    <li>Une analyse est faite d'abord : rien n'est modifié avant votre confirmation.</li>
+                  </ul>
+                  <label className={`flex flex-col items-center justify-center gap-2 p-6 border-2 border-dashed rounded-xl cursor-pointer transition
+                    ${rempFile ? "border-camublue-900 bg-camublue-900/5" : "border-gray-200 hover:border-gray-300"}`}>
+                    <FileSpreadsheet size={22} className={rempFile ? "text-camublue-900" : "text-gray-300"} />
+                    <span className="text-sm font-medium text-gray-600">{rempFile ? rempFile.name : "Choisir le fichier Excel (.xlsx)"}</span>
+                    <input type="file" accept=".xlsx,.xlsm" className="hidden"
+                      onChange={e => { setRempFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                  </label>
+                  <button onClick={() => runRemplacement(true)} disabled={!rempFile || rempLoading}
+                    className="w-full bg-camublue-900 hover:bg-camublue-900/90 disabled:opacity-50 text-white rounded-xl py-2.5 text-sm font-semibold transition flex items-center justify-center gap-2">
+                    {rempLoading
+                      ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Analyse…</>
+                      : "Analyser le fichier"}
+                  </button>
+                </>
+              )}
+
+              {rempRapport && (
+                <>
+                  {!rempRapport.ok ? (
+                    <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+                      <p className="text-sm font-semibold text-red-700">Fichier refusé : {rempRapport.erreurs.length} erreur(s). Aucune modification.</p>
+                    </div>
+                  ) : (
+                    <div className={`rounded-xl border p-4 space-y-1 text-sm ${rempRapport.dry_run ? "border-amber-200 bg-amber-50" : "border-emerald-200 bg-emerald-50"}`}>
+                      <p className={`font-semibold ${rempRapport.dry_run ? "text-amber-800" : "text-emerald-800"}`}>
+                        {rempRapport.dry_run ? "Analyse — rien n'a encore été modifié" : "Remplacement effectué"}
+                      </p>
+                      <p className="text-gray-700">{rempRapport.total_fichier} matériel(s) dans le fichier</p>
+                      <p className="text-gray-700">{rempRapport.crees} à créer · {rempRapport.mis_a_jour} à mettre à jour</p>
+                      <p className="text-red-700 font-semibold">
+                        {rempRapport.supprimes} matériel(s) supprimé(s)
+                        {rempRapport.attributions_supprimees ? ` · ${rempRapport.attributions_supprimees} attribution(s) supprimée(s)` : ""}
+                      </p>
+                      {!!rempRapport.attributions_cloturees && (
+                        <p className="text-gray-700">{rempRapport.attributions_cloturees} attribution(s) en cours clôturée(s) (bénéficiaire ou statut différent)</p>
+                      )}
+                    </div>
+                  )}
+
+                  {!!rempRapport.supprimes_apercu?.length && rempRapport.dry_run && (
+                    <details className="text-xs text-gray-600">
+                      <summary className="cursor-pointer font-semibold">Matériels qui seront supprimés{rempRapport.supprimes! > rempRapport.supprimes_apercu.length ? ` (${rempRapport.supprimes_apercu.length} premiers)` : ""}</summary>
+                      <ul className="mt-1 pl-4 list-disc max-h-32 overflow-y-auto">
+                        {rempRapport.supprimes_apercu.map((s, i) => <li key={i}>{s}</li>)}
+                      </ul>
+                    </details>
+                  )}
+
+                  {[...rempRapport.erreurs.map(e => ({ ...e, err: true })), ...rempRapport.avertissements.map(e => ({ ...e, err: false }))].length > 0 && (
+                    <div className="max-h-48 overflow-y-auto rounded-xl border border-gray-100 divide-y divide-gray-50">
+                      {rempRapport.erreurs.map((e, i) => (
+                        <p key={`e${i}`} className="px-3 py-1.5 text-xs text-red-600">Ligne {e.ligne} : {e.message}</p>
+                      ))}
+                      {rempRapport.avertissements.map((e, i) => (
+                        <p key={`w${i}`} className="px-3 py-1.5 text-xs text-amber-700">Ligne {e.ligne} : {e.message}</p>
+                      ))}
+                    </div>
+                  )}
+
+                  {rempRapport.ok && rempRapport.dry_run ? (
+                    <div className="space-y-2 pt-1">
+                      <label className="block text-xs font-semibold text-gray-600">
+                        Tapez <span className="font-mono text-red-600">REMPLACER</span> pour confirmer
+                      </label>
+                      <input value={rempConfirm} onChange={e => setRempConfirm(e.target.value)} className="input-base" />
+                      <div className="flex gap-3">
+                        <button onClick={() => { setRempRapport(null); setRempConfirm(""); }} disabled={rempLoading}
+                          className="flex-1 border border-gray-200 rounded-xl py-2.5 text-sm font-medium hover:bg-gray-50 transition">
+                          Retour
+                        </button>
+                        <button onClick={() => runRemplacement(false)} disabled={rempConfirm !== "REMPLACER" || rempLoading}
+                          className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded-xl py-2.5 text-sm font-semibold transition flex items-center justify-center gap-2">
+                          {rempLoading
+                            ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Remplacement…</>
+                            : "Remplacer le parc"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button onClick={() => { if (rempRapport.ok) setRempOpen(false); else { setRempRapport(null); setRempFile(null); } }}
+                      className="w-full border border-gray-200 rounded-xl py-2.5 text-sm font-medium hover:bg-gray-50 transition">
+                      {rempRapport.ok ? "Fermer" : "Choisir un autre fichier"}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>
