@@ -9,7 +9,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { materielService, simService, attributionService, factureService, siteService } from "@/services/api";
 import type { FactureTelecom, NumeroSIM, Materiel, Attribution, SiteGSM } from "@/types";
 
-interface Stats     { total: number; disponible: number; attribue: number; maintenance: number; reforme: number; hors_service?: number; }
+interface Stats     { total: number; disponible: number; attribue: number; maintenance: number; reforme: number; hors_service?: number; vole?: number; }
 interface TypeRow   { type: string; count: number; }
 interface AttrStats { active: number; cloturee: number; employees_actifs: number; par_service: { service: string; count: number }[]; }
 
@@ -249,6 +249,7 @@ export default function DashboardPage() {
     { label:"Maintenance", value:stats.maintenance, color:"#64748b" },
     { label:"Réformé",     value:stats.reforme,     color:"#94a3b8" },
     { label:"Hors service", value:stats.hors_service ?? 0, color:"#cbd5e1" },
+    { label:"Volé",        value:stats.vole ?? 0,   color:"#7c3aed" },
   ] : [];
 
   const donutType = byType.slice(0, 5).map((r, i) => ({
@@ -650,6 +651,7 @@ export default function DashboardPage() {
                     { label:"Maintenance", color:"#64748b", val:stats?.maintenance ?? 0 },
                     { label:"Réformé",     color:"#94a3b8", val:stats?.reforme     ?? 0 },
                     { label:"Hors service", color:"#cbd5e1", val:stats?.hors_service ?? 0 },
+                    { label:"Volé",        color:"#7c3aed", val:stats?.vole ?? 0 },
                   ].map(r => (
                     <div key={r.label} className="flex items-center justify-between text-[11px] gap-3">
                       <div className="flex items-center gap-1.5">
@@ -694,6 +696,7 @@ export default function DashboardPage() {
               <KpiRow label="En maintenance"    value={stats?.maintenance ?? 0} colorDot="#f59e0b" />
               <KpiRow label="Réformés"          value={stats?.reforme     ?? 0} colorDot="#ef4444" />
               <KpiRow label="Hors service"      value={stats?.hors_service ?? 0} colorDot="#6b7280" />
+              <KpiRow label="Volés"             value={stats?.vole ?? 0} colorDot="#7c3aed" />
             </div>
           </div>
         </SCard>

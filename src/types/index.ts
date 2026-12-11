@@ -6,7 +6,7 @@ export type TypeMateriel =
   | "ONDULEUR" | "AP" | "SERVEUR" | "PARE_FEU" | "CASQUE" | "AUTRE";
 
 export type EtatMateriel  = "NEUF" | "BON" | "USAGE" | "DEFECTUEUX";
-export type StatutMateriel = "DISPONIBLE" | "ATTRIBUE" | "MAINTENANCE" | "EN_PANNE" | "REFORME" | "HORS_SERVICE";
+export type StatutMateriel = "DISPONIBLE" | "ATTRIBUE" | "MAINTENANCE" | "EN_PANNE" | "REFORME" | "HORS_SERVICE" | "VOLE";
 
 export interface AttributionActiveInfo {
   employee_nom:       string;
@@ -36,6 +36,8 @@ export interface Materiel {
   created_at:         string;
   attribution_active: AttributionActiveInfo | null;
   fichier_rebut_nom?: string | null;
+  fichier_perte_nom?: string | null;
+  commentaire?:       string | null;
 }
 
 // ── Attributions ──────────────────────────────────────────────────────────────

@@ -12,12 +12,22 @@ const STATUT_COLORS: Record<string, string> = {
   EN_PANNE:    "bg-orange-100 text-orange-700",
   REFORME:     "bg-red-100 text-red-700",
   HORS_SERVICE: "bg-gray-200 text-gray-700",
+  VOLE:         "bg-purple-100 text-purple-700",
 };
 
 const STATUT_LABELS: Record<string, string> = {
   DISPONIBLE: "Disponible", ATTRIBUE: "Attribué", MAINTENANCE: "Maintenance",
-  EN_PANNE: "En panne", REFORME: "Réformé", HORS_SERVICE: "Hors service",
+  EN_PANNE: "En panne", REFORME: "Réformé", HORS_SERVICE: "Hors service", VOLE: "Volé",
 };
+
+// Pièces jointes liées au statut du matériel
+type PieceKind = "rebut" | "perte";
+const PIECES: Record<PieceKind, { statut: string; champ: "fichier_rebut_nom" | "fichier_perte_nom"; titre: string; joindre: string }> = {
+  rebut: { statut: "HORS_SERVICE", champ: "fichier_rebut_nom", titre: "Mise au rebut",       joindre: "Joindre le fichier de mise au rebut" },
+  perte: { statut: "VOLE",         champ: "fichier_perte_nom", titre: "Certificat de perte", joindre: "Joindre le certificat de perte" },
+};
+const pieceForStatut = (statut?: string): PieceKind | null =>
+  statut === "HORS_SERVICE" ? "rebut" : statut === "VOLE" ? "perte" : null;
 
 const FICHIER_ACCEPT = ".pdf,.jpg,.jpeg,.png,.doc,.docx";
 
@@ -47,6 +57,7 @@ const EMPTY_FORM = {
   beneficiaire_prenom:    "",
   etat:             "BON",
   date_acquisition: "",
+  commentaire:      "",
 };
 
 // ── Carte statistique ─────────────────────────────────────────────────────────
@@ -117,8 +128,8 @@ export function MaterielsContent() {
       .catch(() => {})
       .finally(() => setRefLoading(false));
   }, [form.type_materiel, formOpen, editing]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [rebutFile, setRebutFile] = useState<File | null>(null);
-  const [editingRebutNom, setEditingRebutNom] = useState<string | null>(null);
+  const [pieceFile, setPieceFile] = useState<File | null>(null);
+  const [editingItem, setEditingItem] = useState<Materiel | null>(null);
   // fiche de décharge signée jointe à l'assignation
   const [assignDechargeFile, setAssignDechargeFile] = useState<File | null>(null);
   const [bulkDechargeFile,   setBulkDechargeFile]   = useState<File | null>(null);
@@ -187,6 +198,8 @@ export function MaterielsContent() {
     { key: "statut",      label: "Statut" },
     { key: "acquisition", label: "Date Acquisition" },
     { key: "assigne",     label: "Assigné à" },
+    { key: "business_line", label: "Business Line" },
+    { key: "commentaire", label: "Commentaire" },
   ] as const;
   type ColKey = (typeof ALL_COLS)[number]["key"];
 
@@ -295,8 +308,8 @@ export function MaterielsContent() {
   const openCreate = () => {
     setForm(EMPTY_FORM);
     setEditing(null);
-    setRebutFile(null);
-    setEditingRebutNom(null);
+    setPieceFile(null);
+    setEditingItem(null);
     setFormOpen(true);
   };
 
@@ -317,15 +330,20 @@ export function MaterielsContent() {
       etat:             m.etat,
       statut:           m.statut,
       date_acquisition: m.date_acquisition ?? "",
+      commentaire:      m.commentaire      ?? "",
     });
     setEditing(m.id);
-    setRebutFile(null);
-    setEditingRebutNom(m.fichier_rebut_nom ?? null);
+    setPieceFile(null);
+    setEditingItem(m);
     setFormOpen(true);
   };
 
   const handleSubmit = async () => {
     if (!form.marque.trim()) { toast.error("La marque est obligatoire"); return; }
+    if (editing && form.statut === "EN_PANNE" && !form.commentaire?.trim()) {
+      toast.error("Un commentaire est obligatoire pour un matériel en panne");
+      return;
+    }
     const showMac = TYPES_WITH_IP.includes(form.type_materiel);
     const payload: any = {
       type_materiel:    form.type_materiel,
@@ -341,16 +359,18 @@ export function MaterielsContent() {
       beneficiaire_prenom:    form.beneficiaire_prenom    || null,
       etat:             form.etat,
       date_acquisition: form.date_acquisition || null,
+      commentaire:      form.commentaire?.trim() || null,
     };
     if (editing && form.statut) payload.statut = form.statut;
     try {
       if (editing) await materielService.update(editing, payload);
       else         await materielService.create(payload);
-      if (editing && rebutFile && form.statut === "HORS_SERVICE") {
+      const kind = pieceForStatut(form.statut);
+      if (editing && pieceFile && kind) {
         try {
-          await materielService.uploadRebut(editing, rebutFile);
+          await materielService.uploadPiece(editing, kind, pieceFile);
         } catch (err: any) {
-          toast.error(err?.response?.data?.detail ?? "Matériel enregistré, mais le fichier de mise au rebut n'a pas pu être joint");
+          toast.error(err?.response?.data?.detail ?? "Matériel enregistré, mais le fichier n'a pas pu être joint");
         }
       }
       toast.success(editing ? "Matériel mis à jour" : "Matériel créé");
@@ -504,6 +524,7 @@ export function MaterielsContent() {
       employee_matricule: emp.matricule,
       employee_service:   emp.service ?? "",
       employee_poste:     emp.fonction ?? "",
+      employee_business_line: emp.business_line ?? null,
     }));
     setAssignEmpQuery(`${emp.prenom} ${emp.nom}`);
     setAssignEmpOpen(false);
@@ -537,6 +558,7 @@ export function MaterielsContent() {
         employee_matricule: assignForm.employee_matricule,
         employee_service:   assignForm.employee_service,
         employee_poste:     assignForm.employee_poste,
+        employee_business_line: assignForm.employee_business_line ?? null,
         date_attribution:   assignForm.date_attribution,
         etat_remise:        assignForm.etat_remise,
         notes:              assignForm.notes || null,
@@ -561,25 +583,25 @@ export function MaterielsContent() {
   };
 
   // ── Pièces jointes ──────────────────────────────────────────────────────────
-  const uploadRebutDetail = async (file: File) => {
+  const uploadPieceDetail = async (kind: PieceKind, file: File) => {
     if (!detailItem) return;
     setFileBusy(true);
     try {
-      const updated = await materielService.uploadRebut(detailItem.id, file);
-      setDetailItem({ ...detailItem, fichier_rebut_nom: updated.fichier_rebut_nom });
-      toast.success("Fichier de mise au rebut joint");
+      const updated = await materielService.uploadPiece(detailItem.id, kind, file);
+      setDetailItem({ ...detailItem, [PIECES[kind].champ]: updated[PIECES[kind].champ] });
+      toast.success("Fichier joint");
       load();
     } catch (e: any) {
       toast.error(e?.response?.data?.detail ?? "Impossible de joindre le fichier");
     } finally { setFileBusy(false); }
   };
 
-  const deleteRebutDetail = async () => {
-    if (!detailItem || !confirm("Retirer le fichier de mise au rebut ?")) return;
+  const deletePieceDetail = async (kind: PieceKind) => {
+    if (!detailItem || !confirm(`Retirer le fichier « ${PIECES[kind].titre} » ?`)) return;
     setFileBusy(true);
     try {
-      await materielService.deleteRebut(detailItem.id);
-      setDetailItem({ ...detailItem, fichier_rebut_nom: null });
+      await materielService.deletePiece(detailItem.id, kind);
+      setDetailItem({ ...detailItem, [PIECES[kind].champ]: null });
       toast.success("Fichier retiré");
       load();
     } catch (e: any) {
@@ -587,8 +609,8 @@ export function MaterielsContent() {
     } finally { setFileBusy(false); }
   };
 
-  const downloadRebut = (m: Materiel) =>
-    materielService.downloadRebut(m.id, m.fichier_rebut_nom || `rebut_${m.id}`)
+  const downloadPiece = (m: Materiel, kind: PieceKind) =>
+    materielService.downloadPiece(m.id, kind, m[PIECES[kind].champ] || `${kind}_${m.id}`)
       .catch(() => toast.error("Fichier introuvable"));
 
   const uploadDechargeParcours = async (attrId: number, file: File) => {
@@ -648,6 +670,7 @@ export function MaterielsContent() {
       ...p,
       employee_id: emp.id, employee_nom: emp.nom, employee_prenom: emp.prenom,
       employee_matricule: emp.matricule, employee_service: emp.service ?? "", employee_poste: emp.fonction ?? "",
+      employee_business_line: emp.business_line ?? null,
     }));
     setBulkAssignEmpQuery(`${emp.prenom} ${emp.nom}`);
     setBulkAssignEmpOpen(false); setBulkAssignEmpResults([]);
@@ -832,6 +855,9 @@ export function MaterielsContent() {
           <StatCard label="Hors service" value={stats.hors_service ?? "—"} color="bg-gray-500"
             onClick={() => setStatut(statut === "HORS_SERVICE" ? "" : "HORS_SERVICE")}
             active={statut === "HORS_SERVICE"} />
+          <StatCard label="Volés" value={stats.vole ?? "—"} color="bg-purple-500"
+            onClick={() => setStatut(statut === "VOLE" ? "" : "VOLE")}
+            active={statut === "VOLE"} />
         </div>
 
         {/* ── Filtres avancés ── */}
@@ -984,6 +1010,7 @@ export function MaterielsContent() {
                       : m.statut === "EN_PANNE"    ? "En panne"
                       : m.statut === "REFORME"     ? "Réformé"
                       : m.statut === "HORS_SERVICE" ? "Hors service"
+                      : m.statut === "VOLE"         ? "Volé"
                       : m.statut}
                   </span>
                 </td>
@@ -1162,40 +1189,53 @@ export function MaterielsContent() {
                 </div>
               )}
 
-              {/* Mise au rebut (matériel Hors Service) */}
-              {(detailItem.statut === "HORS_SERVICE" || detailItem.fichier_rebut_nom) && (
-                <div className="py-4 space-y-2">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">Mise au rebut</p>
-                  {detailItem.fichier_rebut_nom ? (
+              {/* Commentaire */}
+              {detailItem.commentaire && (
+                <div className="py-4 space-y-1.5">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">Commentaire</p>
+                  <p className="text-xs text-gray-600 leading-relaxed whitespace-pre-line">{detailItem.commentaire}</p>
+                </div>
+              )}
+
+              {/* Pièces jointes : mise au rebut (Hors service), certificat de perte (Volé) */}
+              {(Object.keys(PIECES) as PieceKind[])
+                .filter(kind => detailItem.statut === PIECES[kind].statut || detailItem[PIECES[kind].champ])
+                .map(kind => {
+                  const nom = detailItem[PIECES[kind].champ];
+                  return (
+                <div key={kind} className="py-4 space-y-2">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">{PIECES[kind].titre}</p>
+                  {nom ? (
                     <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
                       <FileText size={14} className="text-gray-500 shrink-0" />
-                      <button onClick={() => downloadRebut(detailItem)}
+                      <button onClick={() => downloadPiece(detailItem, kind)}
                         className="flex-1 min-w-0 text-left text-xs font-semibold text-camublue-900 hover:underline truncate"
                         title="Télécharger">
-                        {detailItem.fichier_rebut_nom}
+                        {nom}
                       </button>
-                      <button onClick={() => downloadRebut(detailItem)}
+                      <button onClick={() => downloadPiece(detailItem, kind)}
                         className="p-1 rounded-lg text-gray-400 hover:text-camublue-900 hover:bg-gray-100 transition" title="Télécharger">
                         <Download size={13} />
                       </button>
                       {!isViewer && (
-                        <button onClick={deleteRebutDetail} disabled={fileBusy}
+                        <button onClick={() => deletePieceDetail(kind)} disabled={fileBusy}
                           className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition disabled:opacity-50" title="Retirer">
                           <Trash2 size={13} />
                         </button>
                       )}
                     </div>
-                  ) : !isViewer ? (
+                  ) : !isViewer && detailItem.statut === PIECES[kind].statut ? (
                     <label className={`flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer ${fileBusy ? "opacity-50 pointer-events-none" : ""}`}>
-                      <Upload size={13} /> Joindre le fichier de mise au rebut
+                      <Upload size={13} /> {PIECES[kind].joindre}
                       <input type="file" accept={FICHIER_ACCEPT} className="hidden"
-                        onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadRebutDetail(f); }} />
+                        onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) uploadPieceDetail(kind, f); }} />
                     </label>
                   ) : (
                     <span className="text-xs text-gray-300">Aucun fichier joint</span>
                   )}
                 </div>
-              )}
+                  );
+                })}
 
               {/* Attribution */}
               {detailItem.attribution_active ? (
@@ -1910,29 +1950,47 @@ export function MaterielsContent() {
                     <option value="EN_PANNE">En panne</option>
                     <option value="REFORME">Réformé</option>
                     <option value="HORS_SERVICE">Hors service</option>
+                    <option value="VOLE">Volé</option>
                   </select>
-                  {form.statut === "HORS_SERVICE" && (
+                  {pieceForStatut(form.statut) && (() => {
+                    const kind = pieceForStatut(form.statut)!;
+                    const actuel = editingItem?.[PIECES[kind].champ];
+                    return (
                     <div className="mt-3">
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Fichier de mise au rebut</label>
-                      {rebutFile ? (
+                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                        {kind === "rebut" ? "Fichier de mise au rebut" : "Certificat de perte / déclaration de vol"}
+                      </label>
+                      {pieceFile ? (
                         <div className="flex items-center gap-2 p-2 border border-gray-200 rounded-xl">
                           <FileText size={14} className="text-gray-500 shrink-0" />
-                          <span className="flex-1 min-w-0 text-xs font-semibold text-gray-700 truncate">{rebutFile.name}</span>
-                          <button onClick={() => setRebutFile(null)}
+                          <span className="flex-1 min-w-0 text-xs font-semibold text-gray-700 truncate">{pieceFile.name}</span>
+                          <button onClick={() => setPieceFile(null)}
                             className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition">
                             <X size={13} />
                           </button>
                         </div>
                       ) : (
                         <label className="flex items-center justify-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-xl text-xs font-medium text-gray-500 hover:border-camublue-900 hover:text-camublue-900 transition cursor-pointer">
-                          <Upload size={13} /> {editingRebutNom ? "Remplacer le fichier joint" : "Joindre le fichier (PDF, image…)"}
+                          <Upload size={13} /> {actuel ? "Remplacer le fichier joint" : "Joindre le fichier (PDF, image…)"}
                           <input type="file" accept={FICHIER_ACCEPT} className="hidden"
-                            onChange={e => { setRebutFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                            onChange={e => { setPieceFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
                         </label>
                       )}
-                      {editingRebutNom && !rebutFile && (
-                        <p className="mt-1 text-xs text-gray-400 truncate">Fichier actuel : {editingRebutNom}</p>
+                      {actuel && !pieceFile && (
+                        <p className="mt-1 text-xs text-gray-400 truncate">Fichier actuel : {actuel}</p>
                       )}
+                    </div>
+                    );
+                  })()}
+                  {(form.statut === "EN_PANNE" || form.commentaire) && (
+                    <div className="mt-3">
+                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                        Commentaire {form.statut === "EN_PANNE" && <span className="text-red-500">*</span>}
+                      </label>
+                      <textarea value={form.commentaire ?? ""} rows={3}
+                        onChange={e => setForm((p: any) => ({ ...p, commentaire: e.target.value }))}
+                        placeholder="Décrire la panne : symptômes, diagnostic, démarches en cours…"
+                        className="input-base resize-none" />
                     </div>
                   )}
                   {form.statut === "EN_PANNE" && (

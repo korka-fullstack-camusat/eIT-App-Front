@@ -49,9 +49,10 @@ const downloadFile = async (url: string, filename: string) => {
 
 // ── Matériels ─────────────────────────────────────────────────────────────────
 export const materielService = {
-  uploadRebut:   (id: number, file: File) => uploadFile<Materiel>(`/materiels/${id}/fichier-rebut`, file),
-  downloadRebut: (id: number, filename: string) => downloadFile(`/materiels/${id}/fichier-rebut`, filename),
-  deleteRebut:   (id: number) => ax.delete<Materiel>(`/materiels/${id}/fichier-rebut`).then(r => r.data),
+  // kind : "rebut" (Hors service) | "perte" (certificat de perte, Volé)
+  uploadPiece:   (id: number, kind: "rebut" | "perte", file: File) => uploadFile<Materiel>(`/materiels/${id}/fichier-${kind}`, file),
+  downloadPiece: (id: number, kind: "rebut" | "perte", filename: string) => downloadFile(`/materiels/${id}/fichier-${kind}`, filename),
+  deletePiece:   (id: number, kind: "rebut" | "perte") => ax.delete<Materiel>(`/materiels/${id}/fichier-${kind}`).then(r => r.data),
   getAll:   (params?: { statut?: string; type_materiel?: string; etat?: string; projet?: string; assigne?: string; search?: string }) => ax.get<Materiel[]>("/materiels/", { params }).then(r => r.data),
   get:      (id: number)    => ax.get<Materiel>(`/materiels/${id}`).then(r => r.data),
   create:   (data: any)     => ax.post<Materiel>("/materiels/", data).then(r => r.data),
